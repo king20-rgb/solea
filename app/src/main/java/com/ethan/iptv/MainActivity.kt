@@ -1300,6 +1300,8 @@ class MainActivity : AppCompatActivity() {
         LayoutInflater.from(parent.context).inflate(layout, parent, false)
 
     inner class CatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        init { setHasStableIds(true) }
+        override fun getItemId(position: Int) = cats[position].hashCode().toLong()
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_cat))
         override fun getItemCount() = cats.size
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
@@ -1327,6 +1329,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class ChannelAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        init { setHasStableIds(true) }
+        override fun getItemId(position: Int) = shown[position].favKey.hashCode().toLong()
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_channel))
         override fun getItemCount() = shown.size
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
@@ -1348,8 +1352,10 @@ class MainActivity : AppCompatActivity() {
             zoom(v, 1.02f) { f -> if (f) showEpg(c) }
             v.setOnClickListener {
                 if (current == c) goFull() else {
+                    val old = shown.indexOf(current)
                     play(c)
-                    notifyDataSetChanged()
+                    if (old >= 0) notifyItemChanged(old)
+                    notifyItemChanged(h.bindingAdapterPosition)
                     showEpg(c)
                 }
             }
@@ -1362,6 +1368,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class PosterAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        init { setHasStableIds(true) }
+        override fun getItemId(position: Int) = shown[position].favKey.hashCode().toLong()
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_poster))
         override fun getItemCount() = shown.size
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
@@ -1407,6 +1415,8 @@ class MainActivity : AppCompatActivity() {
 
     inner class SeasonAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         private val keys = seasons.keys.toList()
+        init { setHasStableIds(true) }
+        override fun getItemId(position: Int) = keys[position].toLong()
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_season))
         override fun getItemCount() = keys.size
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
@@ -1419,8 +1429,10 @@ class MainActivity : AppCompatActivity() {
                 tv.setTextColor(if (f) col(R.color.onsun) else if (s == curSeason) col(R.color.bg) else col(R.color.ink))
             }
             tv.setOnClickListener {
+                val old = keys.indexOf(curSeason)
                 curSeason = s
-                notifyDataSetChanged()
+                if (old >= 0) notifyItemChanged(old)
+                notifyItemChanged(position)
                 epsView.adapter = EpisodeAdapter()
                 refreshDetailButtons()
             }
@@ -1429,6 +1441,8 @@ class MainActivity : AppCompatActivity() {
 
     inner class EpisodeAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         private val eps = seasons[curSeason].orEmpty()
+        init { setHasStableIds(true) }
+        override fun getItemId(position: Int) = eps[position].id.hashCode().toLong()
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_episode))
         override fun getItemCount() = eps.size
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
