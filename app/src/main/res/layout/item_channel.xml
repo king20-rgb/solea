@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="5dp"
+    android:background="@drawable/bg_card" android:clickable="true" android:focusable="true" android:gravity="center_vertical"
+    android:paddingStart="8dp" android:paddingTop="7dp" android:paddingEnd="12dp" android:paddingBottom="7dp">
+    <TextView android:id="@+id/ch_num" style="@style/T.Mute" android:layout_width="30dp" android:layout_height="wrap_content" android:gravity="end" android:textSize="12sp" />
+    <FrameLayout android:layout_width="42dp" android:layout_height="42dp" android:layout_marginStart="10dp" android:background="@drawable/logo_bg">
+        <TextView android:id="@+id/ch_init" style="@style/T.Bold" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="13sp" />
+        <ImageView android:id="@+id/ch_logo" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="4dp" android:scaleType="fitCenter" android:contentDescription="@null" />
+    </FrameLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+        <TextView android:id="@+id/ch_name" style="@style/T.Semi" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:singleLine="true" />
+        <TextView android:id="@+id/ch_now" style="@style/T.Mute" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:ellipsize="end" android:singleLine="true" android:textSize="12sp" />
+    </LinearLayout>
+    <TextView android:id="@+id/ch_star" style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:text="★" android:textColor="@color/gold" />
+</LinearLayout>

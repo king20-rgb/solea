@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:clickable="true" android:focusable="true"
+    android:orientation="vertical" android:padding="6dp">
+    <com.ethan.iptv.AspectFrame android:id="@+id/p_frame" android:layout_width="match_parent" android:layout_height="wrap_content" android:tag="1.5"
+        android:duplicateParentState="true" android:foreground="@drawable/ring">
+        <ImageView android:id="@+id/p_img" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null" />
+        <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/grad_poster" />
+        <TextView android:id="@+id/p_title" style="@style/T.Bold" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:padding="9dp"
+            android:ellipsize="end" android:maxLines="3" android:textColor="#FFFFFF" android:textSize="15sp" />
+        <TextView android:id="@+id/p_rate" style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end" android:layout_margin="6dp"
+            android:background="@drawable/badge" android:paddingStart="7dp" android:paddingTop="2dp" android:paddingEnd="7dp" android:paddingBottom="2dp" android:textColor="@color/gold" android:textSize="11sp" />
+        <ProgressBar android:id="@+id/p_prog" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="4dp" android:layout_gravity="bottom" android:max="100" android:progressDrawable="@drawable/progress" />
+    </com.ethan.iptv.AspectFrame>
+    <TextView android:id="@+id/p_name" style="@style/T.Semi" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:ellipsize="end" android:singleLine="true" android:textSize="13sp" />
+    <TextView android:id="@+id/p_sub" style="@style/T.Mute" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:ellipsize="end" android:singleLine="true" android:textSize="11sp" />
+</LinearLayout>

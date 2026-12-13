@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="52dp"
+    android:gravity="center_vertical" android:orientation="horizontal">
+    <ImageView android:layout_width="30dp" android:layout_height="22dp" android:src="@drawable/logo_mark" android:contentDescription="@null" />
+    <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="9dp" android:text="Solé" android:textSize="22sp" />
+    <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="0dp" android:text="a" android:textColor="@color/sun" android:textSize="22sp" />
+    <TextView android:id="@+id/h_crumb" style="@style/T.Semi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="18dp" android:textColor="@color/mute" android:textSize="18sp" />
+    <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+    <ImageView android:id="@+id/h_search" style="@style/IconBtn" android:src="@drawable/ic_search" android:contentDescription="Rechercher" />
+    <ImageView android:id="@+id/h_lists" style="@style/IconBtn" android:src="@drawable/ic_list" android:contentDescription="Mes playlists" />
+    <ImageView android:id="@+id/h_settings" style="@style/IconBtn" android:src="@drawable/ic_gear" android:contentDescription="Réglages" />
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="18dp" android:gravity="end" android:orientation="vertical">
+        <TextView android:id="@+id/h_clock" style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="22sp" />
+        <TextView android:id="@+id/h_date" style="@style/T.Mute" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:textSize="12sp" />
+    </LinearLayout>
+</LinearLayout>

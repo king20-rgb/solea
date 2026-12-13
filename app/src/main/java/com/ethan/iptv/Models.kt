@@ -1,0 +1,209 @@
+package com.ethan.iptv
+
+import android.content.Context
+import android.util.AttributeSet
+import android.util.Xml
+import android.widget.FrameLayout
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.InputStream
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+const val LIVE = 0
+const val MOVIE = 1
+const val SERIES = 2
+
+/** Une chaîne, un film, une série ou un épisode. */
+data class Item(
+    val kind: Int,
+    val id: String,
+    val name: String,
+    val logo: String,
+    val group: String,
+    val url: String,
+    val tvgId: String = "",
+    val rating: String = "",
+    val year: String = "",
+    var num: Int = 0
+) {
+    /** Clé utilisée pour relier une chaîne au guide TV (XMLTV). */
+    val key: String get() = tvgId.ifEmpty { name }.lowercase()
+
+    /** Clé stable pour les favoris et l'historique. */
+    val favKey: String get() = "$kind:" + id.ifEmpty { url }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("kind", kind).put("id", id).put("name", name).put("logo", logo)
+        .put("group", group).put("url", url)
+
+    companion object {
+        fun from(o: JSONObject) = Item(
+            o.optInt("kind"), o.optString("id"), o.optString("name"), o.optString("logo"),
+            o.optString("group"), o.optString("url")
+        )
+    }
+}
+
+data class Episode(
+    val id: String,
+    val season: Int,
+    val num: Int,
+    val title: String,
+    val url: String,
+    val image: String,
+    val duration: String
+)
+
+data class Prog(val start: Long, val stop: Long, val title: String, val desc: String)
+
+class Playlist(
+    val items: List<Item>,
+    val epgUrl: String,
+    val info: String = "",
+    val expiry: String = ""
+)
+
+/** Une playlist enregistrée : compte Xtream Codes (utilisateur + mot de passe + serveur) ou simple lien M3U. */
+data class Profile(
+    val name: String,
+    val xtream: Boolean,
+    val user: String,
+    val pass: String,
+    val url: String,
+    val epg: String
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("name", name).put("xtream", xtream).put("user", user)
+        .put("pass", pass).put("url", url).put("epg", epg)
+
+    companion object {
+        fun from(o: JSONObject) = Profile(
+            o.optString("name"), o.optBoolean("xtream"), o.optString("user"),
+            o.optString("pass"), o.optString("url"), o.optString("epg")
+        )
+    }
+}
+
+// ======================= Playlist M3U =======================
+
+object M3u {
+    private fun attr(line: String, key: String): String =
+        Regex("$key=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1) ?: ""
+
+    private fun kindOf(url: String) = when {
+        url.contains("/movie/", true) -> MOVIE
+        url.contains("/series/", true) -> MOVIE   // épisode isolé : lu comme un film
+        else -> LIVE
+    }
+
+    fun parse(text: String): Playlist {
+        val out = ArrayList<Item>()
+        var epg = ""
+        var name = ""
+        var logo = ""
+        var group = ""
+        var id = ""
+        var pending = false
+        for (raw in text.lineSequence()) {
+            val l = raw.trim()
+            if (l.isEmpty()) continue
+            when {
+                l.startsWith("#EXTM3U") ->
+                    epg = attr(l, "x-tvg-url").ifEmpty { attr(l, "url-tvg") }.split(',').first().trim()
+                l.startsWith("#EXTINF") -> {
+                    name = l.substringAfterLast("\",", l.substringAfter(",", "")).trim()
+                        .ifEmpty { attr(l, "tvg-name") }
+                    logo = attr(l, "tvg-logo")
+                    group = attr(l, "group-title").ifEmpty { "Autres" }
+                    id = attr(l, "tvg-id")
+                    pending = true
+                }
+                l.startsWith("#EXTGRP:") && pending -> group = l.removePrefix("#EXTGRP:").trim()
+                l.startsWith("#") -> Unit
+                else -> {
+                    out += if (pending) Item(kindOf(l), "", name.ifEmpty { l }, logo, group, l, id)
+                    else Item(kindOf(l), "", l.substringAfterLast('/'), "", "Autres", l)
+                    pending = false
+                }
+            }
+        }
+        return Playlist(out, epg)
+    }
+}
+
+// ======================= Guide TV (XMLTV) =======================
+
+object Epg {
+    private val fmt = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
+
+    private fun time(s: String?): Long {
+        val t = s?.trim() ?: return 0L
+        return try {
+            fmt.parse(if (t.length == 14) "$t +0000" else t)?.time ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
+    /** Lit un fichier XMLTV en flux et ne garde que les chaînes de la playlist, de -3 h à +36 h. */
+    fun load(stream: InputStream, keys: Set<String>): Map<String, List<Prog>> {
+        val now = System.currentTimeMillis()
+        val from = now - 3 * 3_600_000L
+        val to = now + 36 * 3_600_000L
+        val out = HashMap<String, MutableList<Prog>>()
+        val p = Xml.newPullParser()
+        p.setInput(stream, null)
+        var ch: String? = null
+        var start = 0L
+        var stop = 0L
+        var title = ""
+        var desc = ""
+        var tag = ""
+        var ev = p.eventType
+        while (ev != XmlPullParser.END_DOCUMENT) {
+            when (ev) {
+                XmlPullParser.START_TAG -> {
+                    tag = p.name
+                    if (tag == "programme") {
+                        ch = p.getAttributeValue(null, "channel")?.lowercase()
+                        start = time(p.getAttributeValue(null, "start"))
+                        stop = time(p.getAttributeValue(null, "stop"))
+                        title = ""
+                        desc = ""
+                    }
+                }
+                XmlPullParser.TEXT -> if (ch != null) {
+                    if (tag == "title" && title.isEmpty()) title = p.text.trim()
+                    else if (tag == "desc" && desc.isEmpty()) desc = p.text.trim()
+                }
+                XmlPullParser.END_TAG -> {
+                    if (p.name == "programme") {
+                        val c = ch
+                        if (c != null && c in keys && stop > from && start < to) {
+                            out.getOrPut(c) { ArrayList() }.add(Prog(start, stop, title, desc))
+                        }
+                        ch = null
+                    }
+                    tag = ""
+                }
+            }
+            ev = p.next()
+        }
+        out.values.forEach { list -> list.sortBy { it.start } }
+        return out
+    }
+}
+
+/** Cadre qui garde un ratio hauteur/largeur fixe (ratio lu dans android:tag, ex. "1.5" pour une affiche). */
+class AspectFrame @JvmOverloads constructor(c: Context, a: AttributeSet? = null) : FrameLayout(c, a) {
+    private val ratio = (tag as? String)?.toFloatOrNull() ?: 1f
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        super.onMeasure(
+            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec((w * ratio).toInt(), MeasureSpec.EXACTLY)
+        )
+    }
+}

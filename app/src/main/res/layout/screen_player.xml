@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/screen_player"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:visibility="gone">
+    <androidx.media3.ui.PlayerView android:id="@+id/full" android:layout_width="match_parent" android:layout_height="match_parent" android:focusable="false"
+        app:use_controller="false" app:resize_mode="fit" app:shutter_background_color="#000000" />
+    <LinearLayout android:id="@+id/osd" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+        <TextView android:id="@+id/o_hint" style="@style/T" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end" android:layout_margin="24dp"
+            android:background="@drawable/badge" android:paddingStart="14dp" android:paddingTop="6dp" android:paddingEnd="14dp" android:paddingBottom="6dp" android:textSize="13sp" />
+        <View android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/grad_osd" android:gravity="bottom"
+            android:paddingStart="40dp" android:paddingTop="70dp" android:paddingEnd="40dp" android:paddingBottom="26dp">
+            <FrameLayout android:layout_width="76dp" android:layout_height="76dp" android:background="@drawable/logo_bg">
+                <TextView android:id="@+id/o_init" style="@style/T.Bold" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="22sp" />
+                <ImageView android:id="@+id/o_logo" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="8dp" android:scaleType="fitCenter" android:contentDescription="@null" />
+            </FrameLayout>
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="18dp" android:orientation="vertical">
+                <TextView android:id="@+id/o_line" style="@style/T.Semi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/sun" android:textSize="14sp" />
+                <TextView android:id="@+id/o_title" style="@style/T.Bold" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:ellipsize="end" android:singleLine="true" android:textSize="26sp" />
+                <ProgressBar android:id="@+id/o_prog" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="5dp" android:layout_marginTop="10dp" android:max="1000" android:progressDrawable="@drawable/progress" />
+                <TextView android:id="@+id/o_sub" style="@style/T.Mute" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:ellipsize="end" android:singleLine="true" android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/screen_browse"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:visibility="gone"
+    android:paddingStart="40dp" android:paddingTop="18dp" android:paddingEnd="40dp" android:paddingBottom="16dp">
+
+    <include layout="@layout/header" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp" android:clipChildren="false">
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/b_cats" android:layout_width="190dp" android:layout_height="match_parent" android:clipToPadding="false" android:padding="4dp" />
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/b_list" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="10dp" android:clipChildren="false" android:clipToPadding="false" android:padding="6dp" />
+        <LinearLayout android:id="@+id/b_preview" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.25" android:layout_marginStart="14dp" android:orientation="vertical">
+            <com.ethan.iptv.AspectFrame android:id="@+id/b_video" android:layout_width="match_parent" android:layout_height="wrap_content" android:tag="0.5625"
+                android:background="@drawable/video_frame" android:clickable="true" android:focusable="true" android:padding="3dp">
+                <androidx.media3.ui.PlayerView android:id="@+id/preview" android:layout_width="match_parent" android:layout_height="match_parent" android:focusable="false"
+                    app:use_controller="false" app:resize_mode="fit" app:surface_type="texture_view" app:shutter_background_color="#000000" />
+                <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_margin="8dp" android:background="@drawable/chip_live"
+                    android:paddingStart="7dp" android:paddingTop="3dp" android:paddingEnd="7dp" android:paddingBottom="3dp" android:text="● DIRECT" android:textColor="#FFFFFF" android:textSize="10sp" />
+                <TextView style="@style/T" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|end" android:layout_margin="8dp" android:background="@drawable/badge"
+                    android:paddingStart="9dp" android:paddingTop="3dp" android:paddingEnd="9dp" android:paddingBottom="3dp" android:text="OK : plein écran" android:textSize="11sp" />
+            </com.ethan.iptv.AspectFrame>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="12dp" android:background="@drawable/panel" android:orientation="vertical" android:padding="14dp">
+                <TextView android:id="@+id/e_time" style="@style/T.Semi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/sun" android:textSize="13sp" />
+                <TextView android:id="@+id/e_title" style="@style/T.Bold" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:ellipsize="end" android:maxLines="2" android:textSize="18sp" />
+                <ProgressBar android:id="@+id/e_prog" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="8dp" android:max="100" android:progressDrawable="@drawable/progress" />
+                <TextView android:id="@+id/e_desc" style="@style/T.Mute" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:ellipsize="end" android:lineSpacingExtra="2dp" android:maxLines="3" />
+                <TextView android:id="@+id/e_next" style="@style/T" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:lineSpacingExtra="7dp" android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

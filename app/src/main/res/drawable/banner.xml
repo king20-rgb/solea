@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bannière 320x180 affichée sur l'écran d'accueil Fire TV / Android TV -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#0B1220" android:pathData="M0,0h320v180H0z" />
+    <path android:fillColor="#FF6A3D" android:pathData="M110,40h100a10,10 0 0 1 10,10v60a10,10 0 0 1 -10,10H110a10,10 0 0 1 -10,-10V50a10,10 0 0 1 10,-10z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M148,60l30,20l-30,20z" />
+    <path android:fillColor="#FF6A3D" android:pathData="M135,132h50v7h-50z" />
+</vector>

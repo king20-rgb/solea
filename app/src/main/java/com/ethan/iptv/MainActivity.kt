@@ -1,0 +1,1288 @@
+package com.ethan.iptv
+
+import android.content.Context
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import coil.load
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+
+@androidx.annotation.OptIn(UnstableApi::class)
+class MainActivity : AppCompatActivity() {
+
+    companion object {
+        const val ALL = "Tout"
+        const val FAV = "★ Favoris"
+        const val RECENT = "🕘 Récents"
+        const val SEARCH = 3
+        const val DEFAULT_URL = "https://iptv-org.github.io/iptv/countries/fr.m3u"
+        val ADULT = Regex("adult|xxx|\\+18|18\\+|porn", RegexOption.IGNORE_CASE)
+        val PALETTE = intArrayOf(
+            0xFFFF6A3D.toInt(), 0xFFFF3D6E.toInt(), 0xFF22C7B8.toInt(), 0xFF1479A8.toInt(),
+            0xFFF5B83D.toInt(), 0xFFE8742C.toInt(), 0xFF7C8CFF.toInt(), 0xFF3D4FD8.toInt()
+        )
+    }
+
+    // ---------- vues ----------
+    private lateinit var player: ExoPlayer
+    private lateinit var fullView: PlayerView
+    private lateinit var previewView: PlayerView
+    private lateinit var status: TextView
+    private lateinit var catsView: RecyclerView
+    private lateinit var listView: RecyclerView
+    private lateinit var seasonsView: RecyclerView
+    private lateinit var epsView: RecyclerView
+    private val screens = LinkedHashMap<String, View>()
+    private val lastFocus = HashMap<String, View>()
+    private val stack = ArrayList<String>()
+    private var screen = ""
+    private val ui = Handler(Looper.getMainLooper())
+    private val prefs by lazy { getSharedPreferences("iptv", Context.MODE_PRIVATE) }
+    private val hhmm = SimpleDateFormat("HH:mm", Locale.FRANCE)
+
+    // ---------- données ----------
+    private var live: List<Item> = emptyList()
+    private var movies: List<Item> = emptyList()
+    private var series: List<Item> = emptyList()
+    private var liveByUrl: Map<String, Item> = emptyMap()
+    private var epg: Map<String, List<Prog>> = emptyMap()
+    private var xt: Xtream? = null
+    private var accountInfo = ""
+    private var expiry = ""
+    private val profiles = ArrayList<Profile>()
+    private var active = 0
+    private var editing: Int? = null
+    private var loginXtream = true
+    private val favs = HashSet<String>()
+    private val recents = ArrayList<String>()
+    private val locked = HashSet<String>()
+    private val adultAllowed = HashSet<String>()
+    private var unlocked = false
+
+    // ---------- navigation / lecture ----------
+    private var mode = LIVE
+    private var cats: List<String> = emptyList()
+    private var curCat = ALL
+    private var shown: List<Item> = emptyList()
+    private var query = ""
+    private var current: Item? = null
+    private var retries = 0
+    private var detail: Item? = null
+    private var seasons: Map<Int, List<Episode>> = emptyMap()
+    private var curSeason = 0
+
+    private val hideOsd = Runnable { screens["player"]?.findViewById<View>(R.id.osd)?.visibility = View.GONE }
+    private val hideStatus = Runnable { status.visibility = View.GONE }
+    private val sleepRun = Runnable {
+        player.pause()
+        showStatus("Minuteur de veille : lecture arrêtée. Bonne nuit !")
+    }
+    private val clockTick = object : Runnable {
+        override fun run() {
+            val now = Date()
+            val date = SimpleDateFormat("EEEE d MMMM", Locale.FRANCE).format(now).replaceFirstChar { it.uppercase() }
+            screens.values.forEach { s ->
+                s.findViewById<TextView?>(R.id.h_clock)?.text = hhmm.format(now)
+                s.findViewById<TextView?>(R.id.h_date)?.text = date
+            }
+            ui.postDelayed(this, 30_000)
+        }
+    }
+    private val progressTick = object : Runnable {
+        override fun run() {
+            if (current?.kind != LIVE && player.isPlaying) {
+                saveProgress()
+                if (screen == "player" && screens["player"]!!.findViewById<View>(R.id.osd).visibility == View.VISIBLE) updateOsd()
+            }
+            ui.postDelayed(this, 2_000)
+        }
+    }
+
+    // ======================= Démarrage =======================
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        mapOf(
+            "login" to R.id.screen_login, "loading" to R.id.screen_loading, "home" to R.id.screen_home,
+            "browse" to R.id.screen_browse, "detail" to R.id.screen_detail, "player" to R.id.screen_player
+        ).forEach { (k, id) -> screens[k] = findViewById(id) }
+        status = findViewById(R.id.status)
+        fullView = findViewById(R.id.full)
+        previewView = findViewById(R.id.preview)
+        catsView = findViewById(R.id.b_cats)
+        listView = findViewById(R.id.b_list)
+        seasonsView = findViewById(R.id.d_seasons)
+        epsView = findViewById(R.id.d_eps)
+        listOf(catsView, listView, seasonsView, epsView).forEach { it.itemAnimator = null }
+        catsView.layoutManager = LinearLayoutManager(this)
+        seasonsView.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
+        epsView.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
+        findViewById<View>(R.id.b_video).apply {
+            clipToOutline = true
+            setOnClickListener { if (current != null) goFull() }
+        }
+
+        favs += prefs.getStringSet("favs", emptySet()) ?: emptySet()
+        recents += (prefs.getString("recents", "") ?: "").split('\n').filter { it.isNotBlank() }
+        locked += prefs.getStringSet("locked", emptySet()) ?: emptySet()
+        adultAllowed += prefs.getStringSet("adultAllowed", emptySet()) ?: emptySet()
+
+        setupPlayer()
+        setupHeaders()
+        setupLogin()
+        setupHome()
+        setupDetail()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = back()
+        })
+        clockTick.run()
+        ui.postDelayed(progressTick, 2_000)
+
+        try {
+            val arr = JSONArray(prefs.getString("profiles", "[]"))
+            for (i in 0 until arr.length()) profiles += Profile.from(arr.getJSONObject(i))
+        } catch (e: Exception) {
+            profiles.clear()
+        }
+        active = prefs.getInt("active", 0).coerceIn(0, (profiles.size - 1).coerceAtLeast(0))
+        if (profiles.isEmpty()) editProfile(null) else use(active)
+    }
+
+    private fun setupPlayer() {
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent(Net.UA)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+        player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build()
+        previewView.player = player
+        player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (retries < 2) {               // coupure réseau : relance automatique
+                    retries++
+                    showStatus("Reconnexion…")
+                    ui.postDelayed({ player.prepare(); player.play() }, 2000)
+                } else {
+                    showStatus("« ${current?.name ?: ""} » est indisponible pour le moment.")
+                }
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_BUFFERING) showStatus("Chargement…", 0)
+                if (state == Player.STATE_READY) status.visibility = View.GONE
+                if (state == Player.STATE_ENDED && current?.kind != LIVE) {
+                    current?.let { prefs.edit().remove("pos:${it.url}").apply() }
+                    if (screen == "player") back()
+                }
+            }
+        })
+    }
+
+    // ======================= Navigation entre écrans =======================
+
+    private fun show(name: String, push: Boolean = true) {
+        if (screen.isNotEmpty()) currentFocus?.let { lastFocus[screen] = it }
+        if (push && screen.isNotEmpty() && screen != name && screen != "loading" && screen != "login") stack.add(screen)
+        screen = name
+        screens.forEach { (k, v) -> v.visibility = if (k == name) View.VISIBLE else View.GONE }
+        when (name) {
+            "player" -> PlayerView.switchTargetView(player, previewView, fullView)
+            "browse" -> {
+                PlayerView.switchTargetView(player, fullView, previewView)
+                if (mode != LIVE) stopPlayback()
+                listView.adapter?.notifyDataSetChanged()
+                if (mode == LIVE) showEpg(current?.takeIf { it.kind == LIVE } ?: shown.firstOrNull())
+            }
+            "home" -> { stopPlayback(); refreshHome() }
+            "detail" -> { stopPlayback(); refreshDetailButtons(); epsView.adapter?.notifyDataSetChanged() }
+            else -> stopPlayback()
+        }
+        val f = lastFocus[name]
+        screens[name]!!.post {
+            if (f != null && f.isShown) f.requestFocus() else defaultFocus(name)?.requestFocus()
+        }
+    }
+
+    private fun defaultFocus(name: String): View? = when (name) {
+        "home" -> findViewById(R.id.t_live)
+        "browse" -> listView.getChildAt(0) ?: catsView.getChildAt(0)
+        "detail" -> findViewById(R.id.d_play)
+        "login" -> findViewById(R.id.lg_xt)
+        else -> null
+    }
+
+    private fun back() {
+        when (screen) {
+            "loading" -> return
+            "player" -> saveProgress()
+        }
+        val prev = if (stack.isEmpty()) null else stack.removeAt(stack.size - 1)
+        when {
+            prev != null -> show(prev, false)
+            screen == "home" || profiles.isEmpty() -> finish()
+            else -> show("home", false)
+        }
+    }
+
+    private fun stopPlayback() {
+        saveProgress()
+        player.stop()
+    }
+
+    // ======================= En-têtes =======================
+
+    private fun setupHeaders() {
+        for (s in screens.values) {
+            s.findViewById<View?>(R.id.h_search)?.setOnClickListener { askSearch() }
+            s.findViewById<View?>(R.id.h_lists)?.setOnClickListener { profilesMenu() }
+            s.findViewById<View?>(R.id.h_settings)?.setOnClickListener { settingsMenu() }
+            listOf(R.id.h_search, R.id.h_lists, R.id.h_settings).forEach { id -> s.findViewById<View?>(id)?.let { zoom(it, 1.1f) } }
+        }
+    }
+
+    private fun crumb(screenName: String, text: String) {
+        screens[screenName]!!.findViewById<TextView>(R.id.h_crumb).text = if (text.isEmpty()) "" else "/  $text"
+    }
+
+    // ======================= Connexion =======================
+
+    private fun setupLogin() {
+        val r = screens["login"]!!
+        r.findViewById<View>(R.id.lg_xt).setOnClickListener { loginXtream = true; refreshLogin() }
+        r.findViewById<View>(R.id.lg_m3u).setOnClickListener { loginXtream = false; refreshLogin() }
+        r.findViewById<View>(R.id.lg_go).setOnClickListener { submitLogin() }
+        r.findViewById<View>(R.id.lg_demo).setOnClickListener {
+            profiles += Profile("Chaînes gratuites", false, "", "", DEFAULT_URL, "")
+            use(profiles.size - 1)
+        }
+        r.findViewById<View>(R.id.lg_cancel).setOnClickListener { back() }
+    }
+
+    private fun editProfile(index: Int?) {
+        editing = index
+        val p = index?.let { profiles[it] }
+        val r = screens["login"]!!
+        r.findViewById<TextView>(R.id.lg_title).text = if (p == null) "Ajouter une playlist" else "Modifier « ${p.name} »"
+        r.findViewById<EditText>(R.id.lg_name).setText(p?.name ?: "")
+        r.findViewById<EditText>(R.id.lg_user).setText(p?.user ?: "")
+        r.findViewById<EditText>(R.id.lg_pass).setText(p?.pass ?: "")
+        r.findViewById<EditText>(R.id.lg_url).setText(p?.url ?: "")
+        r.findViewById<View>(R.id.lg_demo).visibility = if (profiles.isEmpty()) View.VISIBLE else View.GONE
+        r.findViewById<View>(R.id.lg_cancel).visibility = if (profiles.isEmpty()) View.GONE else View.VISIBLE
+        loginXtream = p?.xtream ?: true
+        refreshLogin()
+        lastFocus.remove("login")
+        show("login")
+    }
+
+    private fun refreshLogin() {
+        val r = screens["login"]!!
+        r.findViewById<View>(R.id.lg_xt).isSelected = loginXtream
+        r.findViewById<View>(R.id.lg_m3u).isSelected = !loginXtream
+        r.findViewById<View>(R.id.lg_creds).visibility = if (loginXtream) View.VISIBLE else View.GONE
+        r.findViewById<TextView>(R.id.lg_url_label).text = if (loginXtream) "URL du serveur" else "Lien de la playlist M3U"
+        r.findViewById<EditText>(R.id.lg_url).hint = if (loginXtream) "http://serveur.com:8080" else "https://…/playlist.m3u"
+    }
+
+    private fun submitLogin() {
+        val r = screens["login"]!!
+        val user = r.findViewById<EditText>(R.id.lg_user).text.toString().trim()
+        val pass = r.findViewById<EditText>(R.id.lg_pass).text.toString().trim()
+        val url = r.findViewById<EditText>(R.id.lg_url).text.toString().trim()
+        val name = r.findViewById<EditText>(R.id.lg_name).text.toString().trim()
+            .ifEmpty { if (loginXtream && user.isNotEmpty()) user else "Ma TV" }
+        val err = when {
+            url.isEmpty() -> if (loginXtream) "Entre l'URL du serveur" else "Entre le lien de la playlist"
+            loginXtream && (user.isEmpty() || pass.isEmpty()) -> "Entre ton nom d'utilisateur et ton mot de passe"
+            else -> null
+        }
+        if (err != null) {
+            toast(err)
+            return
+        }
+        val idx = editing
+        val p = Profile(name, loginXtream, user, pass, url, idx?.let { profiles[it].epg } ?: "")
+        if (idx == null) {
+            profiles += p
+            use(profiles.size - 1)
+        } else {
+            profiles[idx] = p
+            use(idx)
+        }
+    }
+
+    private fun saveProfiles() {
+        val arr = JSONArray()
+        profiles.forEach { arr.put(it.toJson()) }
+        prefs.edit().putString("profiles", arr.toString()).putInt("active", active).apply()
+    }
+
+    private fun use(i: Int) {
+        active = i
+        saveProfiles()
+        loadProfile(profiles[i])
+    }
+
+    private fun loadProfile(p: Profile) {
+        stack.clear()
+        screens["loading"]!!.findViewById<TextView>(R.id.ld_text).text =
+            "Connexion à « ${p.name} »… chargement des chaînes, films et séries"
+        show("loading", false)
+        thread {
+            try {
+                val x = if (p.xtream) Xtream(p.url, p.user, p.pass, prefs.getBoolean("forceTs", false)) else null
+                val pl = x?.login() ?: M3u.parse(Net.text(p.url))
+                runOnUiThread {
+                    if (pl.items.isEmpty()) {
+                        loginFailed(p, "aucune chaîne trouvée dans cette playlist")
+                        return@runOnUiThread
+                    }
+                    xt = x
+                    accountInfo = pl.info
+                    expiry = pl.expiry
+                    live = pl.items.filter { it.kind == LIVE }
+                    live.forEachIndexed { i, c -> c.num = i + 1 }
+                    movies = pl.items.filter { it.kind == MOVIE }
+                    series = pl.items.filter { it.kind == SERIES }
+                    liveByUrl = live.associateBy { it.url }
+                    epg = emptyMap()
+                    unlocked = false
+                    // catégories adultes verrouillées d'office (sauf celles déverrouillées dans le contrôle parental)
+                    locked += pl.items.map { it.group }.distinct().filter { ADULT.containsMatchIn(it) && it !in adultAllowed }
+                    prefs.edit().putStringSet("locked", HashSet(locked)).apply()
+
+                    lastFocus.clear()
+                    show("home", false)
+                    stack.clear()
+                    if (prefs.getBoolean("autostart", false)) {
+                        liveByUrl[prefs.getString("lastLive", null)]?.let { play(it); goFull() }
+                    }
+                    val epgUrl = p.epg.ifEmpty { pl.epgUrl }
+                    if (epgUrl.isNotEmpty() && live.isNotEmpty()) loadEpg(epgUrl)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { loginFailed(p, e.message ?: "erreur inconnue") }
+            }
+        }
+    }
+
+    private fun loginFailed(p: Profile, why: String) {
+        editProfile(active)
+        AlertDialog.Builder(this)
+            .setTitle("Connexion impossible")
+            .setMessage("« ${p.name} » : $why.\n\nVérifie l'URL, le nom d'utilisateur et le mot de passe.")
+            .setPositiveButton("Réessayer") { _, _ -> use(active) }
+            .setNegativeButton("Corriger", null)
+            .apply { if (profiles.size > 1) setNeutralButton("Autre playlist") { _, _ -> profilesMenu() } }
+            .show()
+    }
+
+    private fun loadEpg(url: String) {
+        val keys = live.map { it.key }.toHashSet()
+        thread {
+            try {
+                val map = Net.open(url).use { Epg.load(it, keys) }
+                runOnUiThread {
+                    epg = map
+                    if (screen == "browse") listView.adapter?.notifyDataSetChanged()
+                    if (screen == "home") refreshHome()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Guide TV indisponible (${e.message})") }
+            }
+        }
+    }
+
+    // ======================= Accueil =======================
+
+    private fun setupHome() {
+        val r = screens["home"]!!
+        r.findViewById<View>(R.id.t_live).setOnClickListener { openBrowse(LIVE) }
+        r.findViewById<View>(R.id.t_movies).setOnClickListener {
+            if (movies.isEmpty()) toast("Pas de films dans cette playlist") else openBrowse(MOVIE)
+        }
+        r.findViewById<View>(R.id.t_series).setOnClickListener {
+            if (series.isEmpty()) toast("Pas de séries dans cette playlist") else openBrowse(SERIES)
+        }
+        r.findViewById<View>(R.id.m_guide).setOnClickListener { openBrowse(LIVE) }
+        r.findViewById<View>(R.id.m_favs).setOnClickListener { openBrowse(LIVE, FAV) }
+        r.findViewById<View>(R.id.m_search).setOnClickListener { askSearch() }
+        r.findViewById<View>(R.id.m_account).setOnClickListener { showAccount() }
+        listOf(R.id.t_live, R.id.t_movies, R.id.t_series).forEach { zoom(r.findViewById(it), 1.04f) }
+        listOf(R.id.m_guide, R.id.m_favs, R.id.m_search, R.id.m_account).forEach { zoom(r.findViewById(it), 1.05f) }
+    }
+
+    private fun refreshHome() {
+        val r = screens["home"]!!
+        crumb("home", "")
+        r.findViewById<TextView>(R.id.home_movies_count).text = if (movies.isEmpty()) "Aucun film" else "${movies.size} films"
+        r.findViewById<TextView>(R.id.home_series_count).text = if (series.isEmpty()) "Aucune série" else "${series.size} séries"
+
+        val c = liveByUrl[prefs.getString("lastLive", null)]
+        r.findViewById<TextView>(R.id.home_live_extra).text =
+            c?.let { "Dernière : ${it.num}. ${it.name}" + (nowNext(it).first?.let { n -> " · ${n.title}" } ?: "") } ?: "${live.map { it.group }.distinct().size} catégories"
+        val v = lastVod()
+        r.findViewById<TextView>(R.id.home_movies_extra).text =
+            if (v != null) "Reprendre : ${v.name}" else "Reprise auto là où tu t'es arrêté"
+        r.findViewById<TextView>(R.id.home_series_extra).text =
+            "${series.map { it.group }.distinct().size} catégories"
+        r.findViewById<TextView>(R.id.home_live_count).text = "${live.size} chaînes"
+
+        val p = profiles.getOrNull(active)
+        r.findViewById<TextView>(R.id.f_left).text =
+            p?.let { "Playlist : ${it.name} · ${if (it.xtream) "Xtream Codes" else "M3U"}" } ?: ""
+        r.findViewById<TextView>(R.id.f_right).text =
+            if (expiry.isNotEmpty()) "Abonnement actif jusqu'au $expiry" else ""
+    }
+
+    private fun lastVod(): Item? = try {
+        prefs.getString("lastVod", null)?.let { Item.from(JSONObject(it)) }
+    } catch (e: Exception) {
+        null
+    }
+
+    // ======================= Listes : direct, films, séries, recherche =======================
+
+    private fun source(kind: Int): List<Item> = when (kind) {
+        LIVE -> live
+        MOVIE -> movies
+        SERIES -> series
+        else -> (live + movies + series).filter { it.name.contains(query, ignoreCase = true) }
+    }
+
+    private fun visible(i: Item) = unlocked || i.group !in locked
+
+    private fun openBrowse(kind: Int, cat: String = ALL) {
+        mode = kind
+        crumb("browse", when (kind) { LIVE -> "TV en direct"; MOVIE -> "Films"; SERIES -> "Séries"; else -> "Recherche" })
+        val src = source(kind)
+        cats = if (kind == SEARCH) listOf("🔍 « $query »") else listOf(ALL, FAV, RECENT) + src.map { it.group }.distinct()
+        findViewById<View>(R.id.b_preview).visibility = if (kind == LIVE) View.VISIBLE else View.GONE
+        listView.layoutManager = if (kind == LIVE) LinearLayoutManager(this) else GridLayoutManager(this, 5)
+        catsView.adapter = CatAdapter()
+        lastFocus.remove("browse")
+        selectCat(if (kind == SEARCH) cats[0] else cat, false)
+        show("browse")
+        listView.post { (listView.getChildAt(0) ?: catsView.getChildAt(0))?.requestFocus() }
+    }
+
+    private fun selectCat(c: String, focusList: Boolean) {
+        curCat = c
+        val src = source(mode).filter(::visible)
+        shown = when {
+            mode == SEARCH || c == ALL -> src
+            c == FAV -> src.filter { it.favKey in favs }
+            c == RECENT -> recents.mapNotNull { k -> src.firstOrNull { it.favKey == k } }
+            else -> src.filter { it.group == c }
+        }
+        listView.adapter = if (mode == LIVE) ChannelAdapter() else PosterAdapter()
+        catsView.adapter?.notifyDataSetChanged()
+        if (shown.isEmpty()) {
+            showStatus(when (c) {
+                FAV -> "Pas encore de favoris : reste appuyé sur OK sur une chaîne ou un film."
+                RECENT -> "Rien de regardé récemment."
+                else -> "Rien ici."
+            })
+        }
+        if (mode == LIVE) showEpg(current?.takeIf { shown.contains(it) } ?: shown.firstOrNull())
+        if (focusList) listView.post { listView.getChildAt(0)?.requestFocus() }
+    }
+
+    private fun nowNext(c: Item): Pair<Prog?, Prog?> {
+        val list = epg[c.key] ?: return null to null
+        val t = System.currentTimeMillis()
+        val i = list.indexOfFirst { it.start <= t && t < it.stop }
+        return if (i < 0) null to list.firstOrNull { it.start > t } else list[i] to list.getOrNull(i + 1)
+    }
+
+    private fun showEpg(c: Item?) {
+        val r = screens["browse"]!!
+        val time = r.findViewById<TextView>(R.id.e_time)
+        val title = r.findViewById<TextView>(R.id.e_title)
+        val bar = r.findViewById<ProgressBar>(R.id.e_prog)
+        val desc = r.findViewById<TextView>(R.id.e_desc)
+        val next = r.findViewById<TextView>(R.id.e_next)
+        if (c == null) {
+            time.text = ""; title.text = ""; desc.text = ""; next.text = ""; bar.visibility = View.INVISIBLE
+            return
+        }
+        val list = epg[c.key].orEmpty()
+        val now = System.currentTimeMillis()
+        val cur = list.firstOrNull { it.start <= now && now < it.stop }
+        if (cur != null) {
+            time.text = "${hhmm.format(Date(cur.start))} – ${hhmm.format(Date(cur.stop))}  ·  ${c.name}"
+            title.text = cur.title
+            bar.progress = ((now - cur.start) * 100 / (cur.stop - cur.start).coerceAtLeast(1)).toInt()
+            bar.visibility = View.VISIBLE
+            desc.text = cur.desc
+            next.text = list.filter { it.start >= cur.stop }.take(4)
+                .joinToString("\n") { "${hhmm.format(Date(it.start))}    ${it.title}" }
+        } else {
+            time.text = "En direct  ·  ${c.group}"
+            title.text = c.name
+            bar.visibility = View.INVISIBLE
+            desc.text = if (epg.isEmpty()) "Le guide TV se charge ou n'est pas fourni par ta playlist." else "Pas de programme pour cette chaîne."
+            next.text = ""
+        }
+    }
+
+    // ======================= Fiche film / série =======================
+
+    private fun setupDetail() {
+        val r = screens["detail"]!!
+        r.findViewById<View>(R.id.d_play).setOnClickListener {
+            val d = detail ?: return@setOnClickListener
+            if (d.kind == SERIES) {
+                val ep = nextEpisode() ?: return@setOnClickListener toast("Épisodes en cours de chargement…")
+                play(epItem(d, ep)); goFull()
+            } else {
+                play(d); goFull()
+            }
+        }
+        r.findViewById<View>(R.id.d_restart).setOnClickListener {
+            val d = detail ?: return@setOnClickListener
+            play(d, 0L); goFull()
+        }
+        r.findViewById<View>(R.id.d_fav).setOnClickListener {
+            detail?.let { toggleFav(it); refreshDetailButtons() }
+        }
+        listOf(R.id.d_play, R.id.d_restart, R.id.d_fav).forEach { zoom(r.findViewById(it), 1.06f) }
+    }
+
+    private fun openDetail(item: Item) {
+        detail = item
+        seasons = emptyMap()
+        curSeason = 0
+        val r = screens["detail"]!!
+        crumb("detail", if (item.kind == SERIES) "Séries" else "Films")
+        r.findViewById<TextView>(R.id.d_title).text = item.name
+        setMeta(item, "", "")
+        r.findViewById<TextView>(R.id.d_plot).apply {
+            text = if (xt != null) "Chargement du résumé…" else ""
+            maxLines = if (item.kind == SERIES) 2 else 4
+        }
+        val bd = r.findViewById<ImageView>(R.id.d_backdrop)
+        bd.background = fallback(item.name)
+        bd.load(item.logo.ifEmpty { null })
+        seasonsView.visibility = View.GONE
+        epsView.visibility = View.GONE
+        lastFocus.remove("detail")
+        show("detail")
+
+        val x = xt ?: return
+        thread {
+            if (item.kind == MOVIE) {
+                val info = x.vodInfo(item.id)
+                runOnUiThread {
+                    if (detail != item || info == null) return@runOnUiThread
+                    r.findViewById<TextView>(R.id.d_plot).text = info.optString("plot").ifEmpty { info.optString("description") }
+                    setMeta(item, info.optString("duration"), info.optString("genre"))
+                    backdropOf(info)?.let { bd.load(it) }
+                }
+            } else if (item.kind == SERIES) {
+                val (info, s) = x.seriesInfo(item.id)
+                runOnUiThread {
+                    if (detail != item) return@runOnUiThread
+                    seasons = s
+                    curSeason = s.keys.firstOrNull() ?: 0
+                    r.findViewById<TextView>(R.id.d_plot).text = info?.optString("plot") ?: ""
+                    setMeta(item, if (s.isNotEmpty()) "${s.size} saison${if (s.size > 1) "s" else ""}" else "", info?.optString("genre") ?: "")
+                    info?.let { backdropOf(it) }?.let { bd.load(it) }
+                    if (s.isNotEmpty()) {
+                        seasonsView.adapter = SeasonAdapter()
+                        epsView.adapter = EpisodeAdapter()
+                        seasonsView.visibility = View.VISIBLE
+                        epsView.visibility = View.VISIBLE
+                    } else {
+                        r.findViewById<TextView>(R.id.d_plot).text = "Aucun épisode disponible pour cette série."
+                    }
+                    refreshDetailButtons()
+                }
+            }
+        }
+    }
+
+    private fun backdropOf(info: JSONObject): String? {
+        val arr = info.optJSONArray("backdrop_path")
+        val b = arr?.optString(0) ?: info.optString("backdrop_path")
+        return b.takeIf { it.startsWith("http") } ?: info.optString("cover_big").takeIf { it.startsWith("http") }
+    }
+
+    private fun setMeta(item: Item, extra: String, genre: String) {
+        screens["detail"]!!.findViewById<TextView>(R.id.d_meta).text = listOf(
+            if (item.rating.isNotEmpty()) "★ ${item.rating}" else "", item.year, extra, genre.ifEmpty { item.group }
+        ).filter { it.isNotBlank() }.joinToString("    ·    ")
+    }
+
+    private fun epItem(s: Item, e: Episode) = Item(
+        MOVIE, "ep${e.id}", "${s.name} · S${e.season} E${e.num}", e.image.ifEmpty { s.logo }, s.name, e.url
+    )
+
+    /** Premier épisode pas encore terminé de la saison affichée. */
+    private fun nextEpisode(): Episode? {
+        val eps = seasons[curSeason] ?: return null
+        return eps.firstOrNull { progressOf(it.url) in 0.01f..0.95f } ?: eps.firstOrNull { progressOf(it.url) < 0.95f } ?: eps.firstOrNull()
+    }
+
+    private fun refreshDetailButtons() {
+        val d = detail ?: return
+        val r = screens["detail"]!!
+        val play = r.findViewById<TextView>(R.id.d_play)
+        val restart = r.findViewById<View>(R.id.d_restart)
+        if (d.kind == SERIES) {
+            val ep = nextEpisode()
+            play.text = if (ep != null) "▶  S${ep.season} E${ep.num}" else "▶  Lecture"
+            restart.visibility = View.GONE
+        } else {
+            val resume = resumePos(d.url) > 0
+            play.text = if (resume) "▶  Reprendre" else "▶  Lecture"
+            restart.visibility = if (resume) View.VISIBLE else View.GONE
+        }
+        r.findViewById<TextView>(R.id.d_fav).text = if (d.favKey in favs) "★  Dans mes favoris" else "☆  Favori"
+    }
+
+    // ======================= Lecture =======================
+
+    private fun resumePos(url: String): Long {
+        val p = prefs.getLong("pos:$url", 0)
+        val d = prefs.getLong("dur:$url", 0)
+        return if (d > 0 && p > 15_000 && p < d * 0.95) p else 0
+    }
+
+    private fun progressOf(url: String): Float {
+        val d = prefs.getLong("dur:$url", 0)
+        return if (d > 0) prefs.getLong("pos:$url", 0).toFloat() / d else 0f
+    }
+
+    private fun saveProgress() {
+        val c = current ?: return
+        if (c.kind == LIVE) return
+        val d = player.duration
+        if (d <= 0 || d == C.TIME_UNSET) return
+        prefs.edit().putLong("pos:${c.url}", player.currentPosition).putLong("dur:${c.url}", d).apply()
+    }
+
+    private fun play(item: Item, start: Long = -1L) {
+        saveProgress()
+        current = item
+        retries = 0
+        recents.remove(item.favKey)
+        recents.add(0, item.favKey)
+        while (recents.size > 40) recents.removeAt(recents.size - 1)
+        val ed = prefs.edit().putString("recents", recents.joinToString("\n"))
+        if (item.kind == LIVE) ed.putString("lastLive", item.url) else ed.putString("lastVod", item.toJson().toString())
+        ed.apply()
+
+        val mi = MediaItem.Builder().setUri(item.url)
+        if (item.url.contains(".m3u8", ignoreCase = true)) mi.setMimeType(MimeTypes.APPLICATION_M3U8)
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+        if (item.kind == LIVE) {
+            player.setMediaItem(mi.build())
+        } else {
+            val pos = if (start >= 0) start else if (prefs.getBoolean("resume", true)) resumePos(item.url) else 0L
+            player.setMediaItem(mi.build(), pos)
+            if (pos > 0) showStatus("Reprise à ${fmtTime(pos)}")
+        }
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    private fun goFull() {
+        show("player")
+        showOsd()
+    }
+
+    private fun showOsd() {
+        val osd = screens["player"]!!.findViewById<View>(R.id.osd)
+        updateOsd()
+        osd.visibility = View.VISIBLE
+        ui.removeCallbacks(hideOsd)
+        ui.postDelayed(hideOsd, 5_000)
+    }
+
+    private fun updateOsd() {
+        val c = current ?: return
+        val r = screens["player"]!!
+        val line = r.findViewById<TextView>(R.id.o_line)
+        val title = r.findViewById<TextView>(R.id.o_title)
+        val bar = r.findViewById<ProgressBar>(R.id.o_prog)
+        val sub = r.findViewById<TextView>(R.id.o_sub)
+        val hint = r.findViewById<TextView>(R.id.o_hint)
+        val init = r.findViewById<TextView>(R.id.o_init)
+        init.text = initials(c.name)
+        init.background = fallback(c.name)
+        r.findViewById<ImageView>(R.id.o_logo).load(c.logo.ifEmpty { null })
+        if (c.kind == LIVE) {
+            val (now, next) = nowNext(c)
+            line.text = "${c.num}  ·  " + (now?.let { "${hhmm.format(Date(it.start))} – ${hhmm.format(Date(it.stop))}" } ?: "En direct")
+            title.text = c.name + (now?.let { "  ·  ${it.title}" } ?: "")
+            bar.progress = now?.let { ((System.currentTimeMillis() - it.start) * 1000 / (it.stop - it.start).coerceAtLeast(1)).toInt() } ?: 0
+            bar.visibility = if (now != null) View.VISIBLE else View.INVISIBLE
+            sub.text = next?.let { "Ensuite ${hhmm.format(Date(it.start))} : ${it.title}" } ?: c.group
+            hint.text = "▲▼ zapper   ◀ liste   ☰ options"
+        } else {
+            val d = player.duration.takeIf { it > 0 } ?: 0L
+            val p = player.currentPosition
+            line.text = if (player.isPlaying || player.playWhenReady) "▶  Lecture" else "⏸  Pause"
+            title.text = c.name
+            bar.progress = if (d > 0) (p * 1000 / d).toInt() else 0
+            bar.visibility = View.VISIBLE
+            sub.text = if (d > 0) "${fmtTime(p)} / ${fmtTime(d)}   ·   fin à ${hhmm.format(Date(System.currentTimeMillis() + d - p))}" else c.group
+            hint.text = "◀ ▶ −10 s / +10 s   OK pause   ☰ options"
+        }
+    }
+
+    private fun fmtTime(ms: Long): String {
+        val s = ms / 1000
+        return if (s >= 3600) String.format(Locale.FRANCE, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+        else String.format(Locale.FRANCE, "%d:%02d", s / 60, s % 60)
+    }
+
+    private fun seek(ms: Long) {
+        val d = player.duration
+        if (d <= 0) return
+        player.seekTo((player.currentPosition + ms).coerceIn(0, d))
+        showOsd()
+    }
+
+    private fun zap(step: Int) {
+        val list = if (mode == LIVE && current != null && shown.contains(current)) shown else live.filter(::visible)
+        if (list.isEmpty()) return
+        val i = list.indexOf(current)
+        play(list[if (i < 0) 0 else ((i + step) % list.size + list.size) % list.size])
+        showOsd()
+    }
+
+    private fun toggleFav(i: Item) {
+        val added = if (i.favKey in favs) { favs.remove(i.favKey); false } else { favs.add(i.favKey); true }
+        prefs.edit().putStringSet("favs", HashSet(favs)).apply()
+        toast(if (added) "★ Ajouté aux favoris" else "Retiré des favoris")
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        val k = event.keyCode
+        if (k == KeyEvent.KEYCODE_SEARCH && screen != "login" && screen != "loading") { askSearch(); return true }
+        if (k == KeyEvent.KEYCODE_MENU) {
+            when (screen) {
+                "player" -> playerMenu()
+                "login", "loading" -> Unit
+                else -> settingsMenu()
+            }
+            return true
+        }
+        if (screen == "player") {
+            val vod = current?.kind != LIVE
+            when (k) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (vod) showOsd() else zap(-1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (vod) showOsd() else zap(1); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { if (vod) seek(-10_000) else back(); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (vod) seek(10_000) else showOsd(); return true }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> { seek(-30_000); return true }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seek(30_000); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (player.isPlaying) player.pause() else player.play()
+                    showOsd(); return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (vod) { if (player.isPlaying) player.pause() else player.play() }
+                    showOsd(); return true
+                }
+                KeyEvent.KEYCODE_INFO -> { showOsd(); return true }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (screen == "player" || (screen == "browse" && mode == LIVE)) {
+            if (current != null) {
+                if (current?.kind == LIVE) player.seekToDefaultPosition()   // revient au direct
+                player.prepare()
+                player.play()
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        saveProgress()
+        player.pause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ui.removeCallbacksAndMessages(null)
+        player.release()
+    }
+
+    // ======================= Menus =======================
+
+    private fun askSearch() {
+        if (screen == "login" || screen == "loading") return
+        val input = EditText(this).apply {
+            setSingleLine()
+            hint = "Chaîne, film ou série"
+            setText(query)
+            setSelectAllOnFocus(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Rechercher")
+            .setView(input)
+            .setPositiveButton("Rechercher") { _, _ ->
+                query = input.text.toString().trim()
+                if (query.isNotEmpty()) openBrowse(SEARCH)
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun showAccount() {
+        val p = profiles.getOrNull(active) ?: return
+        AlertDialog.Builder(this)
+            .setTitle(p.name)
+            .setMessage(accountInfo.ifEmpty { "Playlist M3U\n${p.url}" } +
+                "\n\n${live.size} chaînes · ${movies.size} films · ${series.size} séries")
+            .setPositiveButton("OK", null)
+            .setNeutralButton("Mes playlists") { _, _ -> profilesMenu() }
+            .show()
+    }
+
+    private fun settingsMenu() {
+        if (profiles.isEmpty()) return
+        val resume = prefs.getBoolean("resume", true)
+        val auto = prefs.getBoolean("autostart", false)
+        val ts = prefs.getBoolean("forceTs", false)
+        val items = arrayOf(
+            "Mes playlists",
+            "Ajouter une playlist",
+            "Mon compte",
+            "Guide TV : lien XMLTV",
+            "Contrôle parental",
+            "Reprise de lecture : ${if (resume) "activée" else "désactivée"}",
+            "Chaîne au démarrage : ${if (auto) "activée" else "désactivée"}",
+            "Minuteur de veille",
+            "Format des flux Xtream : ${if (ts) "MPEG-TS" else "HLS (recommandé)"}",
+            "Actualiser la playlist",
+            "À propos"
+        )
+        AlertDialog.Builder(this).setTitle("Réglages").setItems(items) { _, w ->
+            when (w) {
+                0 -> profilesMenu()
+                1 -> editProfile(null)
+                2 -> showAccount()
+                3 -> askText("Lien du guide TV (XMLTV, .xml ou .xml.gz)", profiles[active].epg, "Automatique" to "") {
+                    profiles[active] = profiles[active].copy(epg = it)
+                    use(active)
+                }
+                4 -> parentalSettings()
+                5 -> { prefs.edit().putBoolean("resume", !resume).apply(); toast("Reprise de lecture ${if (!resume) "activée" else "désactivée"}") }
+                6 -> { prefs.edit().putBoolean("autostart", !auto).apply(); toast("Chaîne au démarrage ${if (!auto) "activée" else "désactivée"}") }
+                7 -> sleepMenu()
+                8 -> { prefs.edit().putBoolean("forceTs", !ts).apply(); use(active) }
+                9 -> use(active)
+                10 -> AlertDialog.Builder(this).setTitle("Soléa 1.0")
+                    .setMessage("Lecteur IPTV fait pour Ethan.\nLit les comptes Xtream Codes et les playlists M3U.\nAucun contenu n'est fourni par l'application.")
+                    .setPositiveButton("OK", null).show()
+            }
+        }.show()
+    }
+
+    private fun sleepMenu() {
+        val labels = arrayOf("Désactivé", "15 min", "30 min", "1 h", "1 h 30", "2 h")
+        val mins = intArrayOf(0, 15, 30, 60, 90, 120)
+        AlertDialog.Builder(this).setTitle("Minuteur de veille").setItems(labels) { _, w ->
+            ui.removeCallbacks(sleepRun)
+            if (mins[w] > 0) {
+                ui.postDelayed(sleepRun, mins[w] * 60_000L)
+                toast("La lecture s'arrêtera dans ${labels[w]}")
+            } else {
+                toast("Minuteur désactivé")
+            }
+        }.show()
+    }
+
+    private fun profilesMenu() {
+        if (screen == "loading") return
+        val items = profiles.mapIndexed { i, p ->
+            (if (i == active) "▶  " else "     ") + p.name + if (p.xtream) "   ·   Xtream" else "   ·   M3U"
+        } + "➕  Ajouter une playlist"
+        AlertDialog.Builder(this).setTitle("Mes playlists")
+            .setItems(items.toTypedArray()) { _, w -> if (w == profiles.size) editProfile(null) else profileActions(w) }
+            .show()
+    }
+
+    private fun profileActions(i: Int) {
+        AlertDialog.Builder(this).setTitle(profiles[i].name)
+            .setItems(arrayOf("Utiliser", "Modifier", "Supprimer")) { _, w ->
+                when (w) {
+                    0 -> use(i)
+                    1 -> editProfile(i)
+                    2 -> AlertDialog.Builder(this)
+                        .setMessage("Supprimer « ${profiles[i].name} » ?")
+                        .setPositiveButton("Supprimer") { _, _ ->
+                            val wasActive = i == active
+                            profiles.removeAt(i)
+                            if (i < active) active--
+                            if (active >= profiles.size) active = 0
+                            saveProfiles()
+                            when {
+                                profiles.isEmpty() -> { stopPlayback(); current = null; stack.clear(); editProfile(null) }
+                                wasActive -> use(active)
+                            }
+                        }
+                        .setNegativeButton("Annuler", null)
+                        .show()
+                }
+            }.show()
+    }
+
+    private fun askText(title: String, value: String, neutral: Pair<String, String>, onOk: (String) -> Unit) {
+        val input = EditText(this).apply { setText(value); setSingleLine(); setSelectAllOnFocus(true) }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("Valider") { _, _ -> onOk(input.text.toString().trim()) }
+            .setNeutralButton(neutral.first) { _, _ -> onOk(neutral.second) }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun requirePin(onOk: () -> Unit) {
+        val pin = prefs.getString("pin", "") ?: ""
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = if (pin.isEmpty()) "Nouveau code (4 chiffres minimum)" else "Code PIN"
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (pin.isEmpty()) "Créer le code parental" else "Contrôle parental")
+            .setView(input)
+            .setPositiveButton("OK") { _, _ ->
+                val v = input.text.toString()
+                when {
+                    pin.isEmpty() && v.length >= 4 -> { prefs.edit().putString("pin", v).apply(); onOk() }
+                    pin.isEmpty() -> toast("4 chiffres minimum")
+                    v == pin -> onOk()
+                    else -> toast("Code incorrect")
+                }
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun parentalSettings() = requirePin {
+        val names = (live + movies + series).map { it.group }.distinct().toTypedArray()
+        if (names.isEmpty()) return@requirePin
+        val checked = BooleanArray(names.size) { names[it] in locked }
+        AlertDialog.Builder(this)
+            .setTitle("Catégories verrouillées")
+            .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Enregistrer") { _, _ ->
+                names.forEachIndexed { i, n ->
+                    if (checked[i]) { locked += n; adultAllowed -= n }
+                    else { locked -= n; if (ADULT.containsMatchIn(n)) adultAllowed += n }
+                }
+                prefs.edit().putStringSet("locked", HashSet(locked))
+                    .putStringSet("adultAllowed", HashSet(adultAllowed)).apply()
+                unlocked = false
+                toast("${locked.size} catégorie(s) verrouillée(s)")
+                if (screen == "browse") openBrowse(mode)
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun playerMenu() {
+        val c = current ?: return
+        val items = arrayOf(
+            "Langue audio", "Sous-titres", "Qualité vidéo",
+            if (c.favKey in favs) "Retirer des favoris" else "Ajouter aux favoris",
+            "Format d'image : ${if (fullView.resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM) "plein écran" else "original"}",
+            "Minuteur de veille"
+        )
+        AlertDialog.Builder(this).setTitle(c.name).setItems(items) { _, w ->
+            when (w) {
+                0 -> chooseTrack(C.TRACK_TYPE_AUDIO, "Langue audio")
+                1 -> chooseTrack(C.TRACK_TYPE_TEXT, "Sous-titres")
+                2 -> chooseTrack(C.TRACK_TYPE_VIDEO, "Qualité vidéo")
+                3 -> toggleFav(c)
+                4 -> fullView.resizeMode =
+                    if (fullView.resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
+                        androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                5 -> sleepMenu()
+            }
+        }.show()
+    }
+
+    private fun chooseTrack(type: Int, title: String) {
+        val params = player.trackSelectionParameters
+        val opts = ArrayList<Pair<String, () -> Unit>>()
+        if (type == C.TRACK_TYPE_TEXT) opts += "Désactivés" to {
+            player.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        }
+        if (type == C.TRACK_TYPE_VIDEO) opts += "Automatique" to {
+            player.trackSelectionParameters = params.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
+        }
+        val base = opts.size
+        for (g in player.currentTracks.groups) {
+            if (g.type != type) continue
+            for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i)) continue
+                val f = g.getTrackFormat(i)
+                val lang = f.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage }
+                val label = if (type == C.TRACK_TYPE_VIDEO) {
+                    (if (f.height > 0) "${f.height}p" else "Piste ${i + 1}") +
+                        (if (f.bitrate > 0) " · ${f.bitrate / 1000} kb/s" else "")
+                } else {
+                    f.label ?: lang?.replaceFirstChar { it.uppercase() } ?: "Piste ${i + 1}"
+                }
+                val group = g.mediaTrackGroup
+                opts += label to {
+                    player.trackSelectionParameters = params.buildUpon()
+                        .setTrackTypeDisabled(type, false)
+                        .setOverrideForType(TrackSelectionOverride(group, i))
+                        .build()
+                }
+            }
+        }
+        if (opts.size == base) {
+            toast("Aucune option disponible ici")
+            return
+        }
+        AlertDialog.Builder(this).setTitle(title)
+            .setItems(opts.map { it.first }.toTypedArray()) { _, w -> opts[w].second() }
+            .show()
+    }
+
+    // ======================= Petits outils d'interface =======================
+
+    private fun dp(v: Float) = v * resources.displayMetrics.density
+
+    private fun col(id: Int) = ContextCompat.getColor(this, id)
+
+    private fun fallback(seed: String): GradientDrawable {
+        val i = ((seed.hashCode() and 0x7fffffff) % 4) * 2
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(PALETTE[i], PALETTE[i + 1]))
+            .apply { cornerRadius = dp(10f) }
+    }
+
+    private fun initials(name: String) =
+        name.split(' ', '-', '_').filter { it.isNotEmpty() && it[0].isLetterOrDigit() }.take(3)
+            .joinToString("") { it.take(1).uppercase() }.ifEmpty { "TV" }
+
+    private fun zoom(v: View, scale: Float, also: ((Boolean) -> Unit)? = null) {
+        v.setOnFocusChangeListener { view, f ->
+            view.animate().scaleX(if (f) scale else 1f).scaleY(if (f) scale else 1f).setDuration(130).start()
+            view.translationZ = if (f) dp(6f) else 0f
+            also?.invoke(f)
+        }
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+
+    private fun showStatus(text: String, autoHideMs: Long = 4_000) {
+        status.text = text
+        status.visibility = View.VISIBLE
+        ui.removeCallbacks(hideStatus)
+        if (autoHideMs > 0) ui.postDelayed(hideStatus, autoHideMs)
+    }
+
+    // ======================= Adaptateurs de listes =======================
+
+    private class VH(v: View) : RecyclerView.ViewHolder(v)
+
+    private fun inflate(parent: ViewGroup, layout: Int): View =
+        LayoutInflater.from(parent.context).inflate(layout, parent, false)
+
+    inner class CatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_cat))
+        override fun getItemCount() = cats.size
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
+            val c = cats[position]
+            val v = h.itemView
+            val isLocked = c in locked && !unlocked
+            v.findViewById<TextView>(R.id.cat_name).text = if (isLocked) "🔒 $c" else c
+            val src = source(mode)
+            v.findViewById<TextView>(R.id.cat_count).text = when {
+                mode == SEARCH -> src.size.toString()
+                c == ALL -> src.count(::visible).toString()
+                c == FAV -> src.count { it.favKey in favs }.toString()
+                c == RECENT -> ""
+                isLocked -> ""
+                else -> src.count { it.group == c }.toString()
+            }
+            v.isSelected = c == curCat
+            v.setOnClickListener {
+                if (isLocked) requirePin {
+                    unlocked = true
+                    notifyDataSetChanged()
+                    selectCat(c, true)
+                } else selectCat(c, true)
+            }
+        }
+    }
+
+    inner class ChannelAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_channel))
+        override fun getItemCount() = shown.size
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
+            val c = shown[position]
+            val v = h.itemView
+            v.findViewById<TextView>(R.id.ch_num).text = c.num.toString()
+            v.findViewById<TextView>(R.id.ch_name).text = c.name
+            v.findViewById<TextView>(R.id.ch_now).text =
+                nowNext(c).first?.let { "${hhmm.format(Date(it.start))}  ${it.title}" } ?: c.group
+            v.findViewById<View>(R.id.ch_star).visibility = if (c.favKey in favs) View.VISIBLE else View.GONE
+            val init = v.findViewById<TextView>(R.id.ch_init)
+            init.text = initials(c.name)
+            init.background = fallback(c.name)
+            init.visibility = View.VISIBLE
+            v.findViewById<ImageView>(R.id.ch_logo).load(c.logo.ifEmpty { null }) {
+                listener(onSuccess = { _, _ -> init.visibility = View.INVISIBLE })
+            }
+            v.isSelected = c == current
+            zoom(v, 1.02f) { f -> if (f) showEpg(c) }
+            v.setOnClickListener {
+                if (current == c) goFull() else {
+                    play(c)
+                    notifyDataSetChanged()
+                    showEpg(c)
+                }
+            }
+            v.setOnLongClickListener {
+                toggleFav(c)
+                notifyItemChanged(h.bindingAdapterPosition)
+                true
+            }
+        }
+    }
+
+    inner class PosterAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_poster))
+        override fun getItemCount() = shown.size
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
+            val it = shown[position]
+            val v = h.itemView
+            val frame = v.findViewById<View>(R.id.p_frame)
+            frame.background = fallback(it.name)
+            frame.clipToOutline = true
+            val title = v.findViewById<TextView>(R.id.p_title)
+            title.text = it.name
+            title.visibility = View.VISIBLE
+            val img = v.findViewById<ImageView>(R.id.p_img)
+            img.scaleType = if (it.kind == LIVE) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+            img.load(it.logo.ifEmpty { null }) {
+                crossfade(true)
+                listener(onSuccess = { _, _ -> if (it.kind != LIVE) title.visibility = View.GONE })
+            }
+            v.findViewById<TextView>(R.id.p_rate).apply {
+                text = "★ ${it.rating}"
+                visibility = if (it.rating.isNotEmpty()) View.VISIBLE else View.GONE
+            }
+            v.findViewById<TextView>(R.id.p_name).text = (if (it.favKey in favs) "★ " else "") + it.name
+            v.findViewById<TextView>(R.id.p_sub).text = when (it.kind) {
+                LIVE -> "Chaîne · ${it.group}"
+                else -> listOf(it.year, it.group).filter { s -> s.isNotEmpty() }.joinToString(" · ")
+            }
+            val p = progressOf(it.url)
+            v.findViewById<ProgressBar>(R.id.p_prog).apply {
+                progress = (p * 100).toInt()
+                visibility = if (it.kind == MOVIE && p > 0.01f) View.VISIBLE else View.GONE
+            }
+            zoom(v, 1.07f)
+            v.setOnClickListener { _ ->
+                if (it.kind == LIVE) { play(it); goFull() } else openDetail(it)
+            }
+            v.setOnLongClickListener { _ ->
+                toggleFav(it)
+                notifyItemChanged(h.bindingAdapterPosition)
+                true
+            }
+        }
+    }
+
+    inner class SeasonAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        private val keys = seasons.keys.toList()
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_season))
+        override fun getItemCount() = keys.size
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
+            val s = keys[position]
+            val tv = h.itemView as TextView
+            tv.text = "Saison $s"
+            tv.isSelected = s == curSeason
+            tv.setTextColor(if (s == curSeason) col(R.color.bg) else col(R.color.ink))
+            tv.setOnFocusChangeListener { _, f ->
+                tv.setTextColor(if (f) col(R.color.onsun) else if (s == curSeason) col(R.color.bg) else col(R.color.ink))
+            }
+            tv.setOnClickListener {
+                curSeason = s
+                notifyDataSetChanged()
+                epsView.adapter = EpisodeAdapter()
+                refreshDetailButtons()
+            }
+        }
+    }
+
+    inner class EpisodeAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        private val eps = seasons[curSeason].orEmpty()
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_episode))
+        override fun getItemCount() = eps.size
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
+            val e = eps[position]
+            val s = detail ?: return
+            val v = h.itemView
+            val frame = v.findViewById<View>(R.id.ep_frame)
+            frame.background = fallback(s.name + e.num)
+            frame.clipToOutline = true
+            v.findViewById<ImageView>(R.id.ep_img).load(e.image.ifEmpty { null }) { crossfade(true) }
+            v.findViewById<TextView>(R.id.ep_num).text = "S${e.season} · E${e.num}"
+            v.findViewById<TextView>(R.id.ep_title).text = e.title.ifEmpty { "Épisode ${e.num}" }
+            v.findViewById<TextView>(R.id.ep_dur).text = e.duration
+            val p = progressOf(e.url)
+            v.findViewById<ProgressBar>(R.id.ep_prog).apply {
+                progress = (p * 100).toInt()
+                visibility = if (p > 0.01f) View.VISIBLE else View.GONE
+            }
+            zoom(v, 1.07f)
+            v.setOnClickListener { play(epItem(s, e)); goFull() }
+        }
+    }
+}
