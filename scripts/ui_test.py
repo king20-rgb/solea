@@ -1,13 +1,34 @@
-"""Parcourt tous les écrans de Soléa dans un émulateur Android : captures, vitesse, fluidité, mémoire, plantages."""
-import os, re, subprocess, time
+"""Teste Soléa comme un vrai utilisateur de box : uniquement à la télécommande (flèches, OK, retour, menu).
+Chaque étape est vérifiée dans le journal de l'app, avec captures, temps, fluidité, mémoire et plantages.
+Les captures et le rapport sont publiés au fur et à mesure sur la branche « captures »."""
+import os, re, subprocess, sys, time
 
 PKG = "com.ethan.iptv"
 os.makedirs("shots", exist_ok=True)
 report = []
+problems = []
+TOKEN, REPO = os.environ.get("GH_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")
+
+def git(*a):
+    subprocess.run(["git", "-C", "shots", *a], capture_output=True)
+
+git("init", "-q"); git("checkout", "-q", "-b", "captures")
+
+def publish():
+    if not TOKEN:
+        return
+    open("shots/rapport.txt", "w").write("\n".join(report) + "\n\nPROBLÈMES : " + (" | ".join(problems) or "aucun") + "\n")
+    git("add", "-A")
+    git("-c", "user.name=Soléa CI", "-c", "user.email=ci@solea.local", "commit", "-qm", f"progression {len(report)}")
+    git("push", "-qf", f"https://x-access-token:{TOKEN}@github.com/{REPO}.git", "captures")
 
 def log(msg):
     report.append(msg)
     print(msg, flush=True)
+
+def problem(msg):
+    problems.append(msg)
+    log("   ⚠ " + msg)
 
 def adb(*a, binary=False, timeout=60):
     try:
@@ -19,77 +40,56 @@ def adb(*a, binary=False, timeout=60):
 def alive():
     return adb("shell", "pidof", PKG).strip() != ""
 
+def fail(msg):
+    log("   ❌ ARRÊT : " + msg)
+    problems.append(msg)
+    publish()
+    sys.exit(1)
+
 n = [0]
-def shot(name, wait=2.0):
+def shot(name, wait=1.5):
     time.sleep(wait)
     n[0] += 1
     open(f"shots/{n[0]:02d}_{name}.png", "wb").write(adb("exec-out", "screencap", "-p", binary=True))
-    log(f"{n[0]:02d} {name} : {'ok' if alive() else 'APP FERMÉE !'}")
+    ok = alive()
+    log(f"{n[0]:02d} {name} : {'ok' if ok else 'APP FERMÉE !'}")
+    publish()
+    if not ok:
+        log(adb("logcat", "-d", "-b", "crash")[-3000:])
+        fail("l'app s'est fermée")
 
 def key(*codes, pause=0.7):
     for c in codes:
         adb("shell", "input", "keyevent", c)
         time.sleep(pause)
 
-def dump():
-    adb("shell", "rm", "-f", "/data/local/tmp/ui.xml")
-    adb("shell", "uiautomator", "dump", "/data/local/tmp/ui.xml", timeout=30)
-    return adb("shell", "cat", "/data/local/tmp/ui.xml")
+def keys(code, times, pause=0.25):
+    for _ in range(times):
+        adb("shell", "input", "keyevent", code)
+        time.sleep(pause)
 
-def nodes(x=None):
-    x = x if x is not None else dump()
-    out = []
-    for m in re.finditer(r"<node [^>]*>", x):
-        tag = m.group(0)
-        t = re.search(r' text="([^"]*)"', tag)
-        h = re.search(r' hint="([^"]*)"', tag)
-        d = re.search(r' content-desc="([^"]*)"', tag)
-        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
-        if b:
-            out.append(((t.group(1) if t else ""), (d.group(1) if d else ""), (h.group(1) if h else ""),
-                        tuple(map(int, b.groups()))))
-    return out
+def logs():
+    return [l for l in adb("logcat", "-d", "-s", "SoleaTest:I").splitlines() if "SoleaTest" in l]
 
-def center(b):
-    return str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2)
+def mark():
+    return len(logs())
 
-def find(text, contains=False, desc=False):
-    for t, d, h, b in nodes():
-        v = d if desc else t
-        if (text in v) if contains else (v == text):
-            return b
-    return None
-
-def tap(text, contains=False, desc=False, tries=6):
-    for _ in range(tries):
-        b = find(text, contains, desc)
-        if b:
-            adb("shell", "input", "tap", *center(b))
-            time.sleep(1)
-            return True
-        time.sleep(1.5)
-    log(f"   ⚠ introuvable : « {text} »")
-    return False
-
-def wait_for(text, contains=True, timeout=60):
+def wait_log(pattern, since, timeout=30):
     t0 = time.time()
     while time.time() - t0 < timeout:
-        if find(text, contains):
-            return time.time() - t0
-        time.sleep(0.5)
-    return None
+        for l in logs()[since:]:
+            if re.search(pattern, l):
+                return l.split("SoleaTest:", 1)[-1].strip(), time.time() - t0
+        time.sleep(0.4)
+    return None, None
 
-def tap_field_after(label):
-    lst = nodes()
-    for i, (t, d, h, b) in enumerate(lst):
-        if t == label:
-            for t2, d2, h2, b2 in lst[i + 1:]:
-                if b2[1] >= b[3] - 2 and (b2[2] - b2[0]) > 200:
-                    adb("shell", "input", "tap", *center(b2))
-                    time.sleep(0.8)
-                    return True
-    log(f"   ⚠ champ introuvable après « {label} »")
-    return False
+def expect(pattern, since, what, timeout=30, fatal=False):
+    line, dt = wait_log(pattern, since, timeout)
+    if line is None:
+        (fail if fatal else problem)(f"{what} : rien après {timeout} s")
+        return None
+    log(f"   ✓ {what} en {dt:.1f} s  ({line})")
+    return line
 
 def ime_shown():
     return "mInputShown=true" in adb("shell", "dumpsys", "input_method")
@@ -99,152 +99,167 @@ def hide_ime():
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
         time.sleep(0.8)
 
-def write(text, hide=True):
+def write(text):
     adb("shell", "input", "text", text.replace(" ", "%s"))
-    time.sleep(0.5)
-    if hide:
-        hide_ime()
+    time.sleep(0.6)
+    hide_ime()
 
-# ---------- préparation : écran 1080p comme un Fire TV, sans clavier virtuel ----------
+def menu_pick(index):
+    """Choisit la ligne n° index dans une liste de dialogue (1er appui = 1re ligne)."""
+    keys("KEYCODE_DPAD_DOWN", index + 1, 0.35)
+    key("KEYCODE_DPAD_CENTER")
+
+def dialog_ok():
+    """Valide un dialogue avec champ : descend aux boutons, va à droite (bouton principal), OK."""
+    key("KEYCODE_DPAD_DOWN")
+    keys("KEYCODE_DPAD_RIGHT", 3, 0.3)
+    key("KEYCODE_DPAD_CENTER")
+
+def home_reset():
+    """Revient sur la tuile « TV en direct » de l'accueil."""
+    keys("KEYCODE_DPAD_UP", 2); keys("KEYCODE_DPAD_LEFT", 3)
+
+# ---------- préparation : écran TV 1080p, densité TV ----------
 adb("shell", "wm", "size", "1920x1080")
 adb("shell", "wm", "density", "320")
-for ime in adb("shell", "ime", "list", "-s").split():
-    adb("shell", "ime", "disable", ime)
+log("   écran : " + adb("shell", "wm", "size").strip().replace("\n", " · ") + " · " + adb("shell", "wm", "density").strip().replace("\n", " · "))
 print(adb("install", "-r", "Solea.apk", timeout=180))
 adb("logcat", "-c")
-t0 = time.time()
 adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
-shot("connexion", 3)
-log(f"   démarrage de l'app : {time.time() - t0:.1f} s")
-probe = dump()
-log(f"   éléments lisibles à l'écran : {len(nodes(probe))}")
-if len(nodes(probe)) < 3:
-    print(probe[:2000])
+expect(r"screen=login", 0, "écran de connexion affiché", 20, fatal=True)
+shot("connexion", 1)
 
-# ---------- connexion Xtream au faux serveur (catalogue géant) ----------
-tap_field_after("Nom de la playlist"); write("Test Solea")
-tap_field_after("Nom d'utilisateur"); write("test")
-tap_field_after("Mot de passe"); write("test")
-tap_field_after("URL du serveur"); write("http://10.0.2.2:8000")
-shot("connexion_remplie", 1)
-t0 = time.time()
-tap("Se connecter")
-shot("chargement", 0.3)
-d = wait_for("TV en direct", timeout=60)
-log(f"   ⏱ connexion + catégories : {d + 1.3:.1f} s" if d is not None else "   ⚠ accueil jamais affiché")
-shot("accueil", 1)
+# ---------- connexion (Xtream, faux serveur au catalogue géant) ----------
+key("KEYCODE_DPAD_DOWN"); write("Test Solea")
+key("KEYCODE_DPAD_DOWN"); write("test")
+key("KEYCODE_DPAD_DOWN"); write("test")
+key("KEYCODE_DPAD_DOWN"); write("http://10.0.2.2:8000")
+shot("connexion_remplie", 0.5)
+m = mark()
+key("KEYCODE_DPAD_DOWN"); key("KEYCODE_DPAD_CENTER")
+shot("chargement", 0.2)
+expect(r"screen=home", m, "connexion + accueil", 60, fatal=True)
+shot("accueil", 1.5)
 
 # ---------- TV en direct ----------
-t0 = time.time()
-tap("TV en direct")
-d = wait_for("Azur 1", timeout=30)
-log(f"   ⏱ ouverture TV en direct : {time.time() - t0:.1f} s" if d is not None else "   ⚠ chaînes jamais affichées")
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"list mode=0 .* n=[1-9]", m, "liste des chaînes chargée", 30, fatal=True)
 shot("direct_liste", 2)
-key("KEYCODE_DPAD_CENTER")
-shot("direct_apercu", 6)
-key("KEYCODE_DPAD_CENTER")
-shot("lecteur_direct", 4)
-key("KEYCODE_DPAD_DOWN")
-shot("lecteur_zapping", 4)
-key("KEYCODE_MENU")
-shot("options_lecture", 2)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"play kind=0", m, "aperçu lancé", 10)
+expect(r"ready", m, "vidéo de l'aperçu prête", 25)
+shot("direct_apercu", 2)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"screen=player", m, "plein écran", 10)
+shot("lecteur_direct", 2)
+m = mark(); key("KEYCODE_DPAD_DOWN")
+expect(r"play kind=0", m, "zapping chaîne suivante", 10)
+expect(r"ready", m, "chaîne suivante prête", 25)
+shot("lecteur_zapping", 2)
+key("KEYCODE_MENU"); shot("options_lecture", 1)
 key("KEYCODE_BACK")
-key("KEYCODE_BACK")
-shot("retour_liste", 2)
-# défilement rapide de la liste des catégories (300 catégories) pour mesurer la fluidité
+m = mark(); key("KEYCODE_BACK")
+expect(r"screen=browse", m, "retour à la liste", 10)
+shot("retour_liste", 1)
+
+# défilement rapide dans 300 catégories puis dans une liste de 100 chaînes : mesure de fluidité
 adb("shell", "dumpsys", "gfxinfo", PKG, "reset")
 key("KEYCODE_DPAD_LEFT")
-for _ in range(40):
-    adb("shell", "input", "keyevent", "KEYCODE_DPAD_DOWN")
-t0 = time.time()
-key("KEYCODE_DPAD_CENTER")
-d = wait_for("Chaîne", timeout=30)
-log(f"   ⏱ ouverture d'une catégorie (100 chaînes) : {time.time() - t0:.1f} s" if d is not None else "   ⚠ catégorie vide")
+keys("KEYCODE_DPAD_DOWN", 40, 0.12)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"list mode=0 .* n=[1-9]", m, "ouverture d'une catégorie de 100 chaînes", 30)
 shot("categorie_lointaine", 1)
 key("KEYCODE_DPAD_RIGHT")
-for _ in range(30):
-    adb("shell", "input", "keyevent", "KEYCODE_DPAD_DOWN")
+keys("KEYCODE_DPAD_DOWN", 40, 0.12)
 shot("defilement_chaines", 1)
 gfx = adb("shell", "dumpsys", "gfxinfo", PKG)
 for pat in [r"Total frames rendered: \d+", r"Janky frames: [^\n]+", r"50th percentile: \S+", r"90th percentile: \S+"]:
-    m = re.search(pat, gfx)
-    if m:
-        log("   🎞 " + m.group(0))
-tap("Adultes", contains=True)
-shot("categorie_adultes_verrouillee", 2)
+    mm = re.search(pat, gfx)
+    if mm:
+        log("   🎞 " + mm.group(0))
+
+# catégorie adulte : doit demander le code
+key("KEYCODE_DPAD_LEFT")
+keys("KEYCODE_DPAD_UP", 50, 0.1)
+keys("KEYCODE_DPAD_DOWN", 7, 0.3)
+key("KEYCODE_DPAD_CENTER")
+shot("categorie_adultes_code_demande", 1.5)
 key("KEYCODE_BACK")
-key("KEYCODE_BACK")
-shot("retour_accueil", 2)
+m = mark(); key("KEYCODE_BACK")
+expect(r"screen=home", m, "retour accueil", 10)
 
 # ---------- films ----------
-t0 = time.time()
-tap("Films")
-d = wait_for("Mistral", timeout=30)
-log(f"   ⏱ ouverture Films : {time.time() - t0:.1f} s" if d is not None else "   ⚠ films jamais affichés")
+home_reset(); key("KEYCODE_DPAD_RIGHT")
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"list mode=1 .* n=[1-9]", m, "grille des films", 30)
 shot("films_grille", 2)
-key("KEYCODE_DPAD_CENTER")
-shot("fiche_film", 4)
-tap("Lecture", contains=True)
-shot("lecture_film", 10)
-key("KEYCODE_DPAD_RIGHT")
-shot("film_avance_10s", 1)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"screen=detail", m, "fiche du film", 10)
+shot("fiche_film", 3)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"ready", m, "film prêt à la lecture", 30)
+shot("lecture_film", 6)
+key("KEYCODE_DPAD_RIGHT"); shot("film_avance_10s", 1)
+m = mark(); key("KEYCODE_BACK")
+expect(r"screen=detail", m, "retour fiche", 10)
+shot("fiche_film_reprendre", 2)
 key("KEYCODE_BACK")
-shot("fiche_film_reprendre", 3)
-key("KEYCODE_BACK")
-key("KEYCODE_BACK")
-shot("accueil_reprendre", 3)
+m = mark(); key("KEYCODE_BACK")
+expect(r"screen=home", m, "retour accueil", 10)
+shot("accueil_apres_film", 2)
 
 # ---------- séries ----------
-tap("Séries")
-wait_for("Port", timeout=30)
+home_reset(); keys("KEYCODE_DPAD_RIGHT", 2)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"list mode=2 .* n=[1-9]", m, "grille des séries", 30)
 shot("series_grille", 2)
-key("KEYCODE_DPAD_CENTER")
-shot("fiche_serie", 5)
-tap("Saison 2")
-shot("serie_saison2", 3)
-tap("Épisode 3", contains=True)
-shot("lecture_episode", 8)
-key("KEYCODE_BACK")
-key("KEYCODE_BACK")
-key("KEYCODE_BACK")
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"seasons n=[1-9]", m, "saisons et épisodes de la série", 20)
+shot("fiche_serie", 2)
+key("KEYCODE_DPAD_DOWN"); key("KEYCODE_DPAD_RIGHT"); key("KEYCODE_DPAD_CENTER")
+shot("serie_saison2", 1.5)
+key("KEYCODE_DPAD_DOWN"); keys("KEYCODE_DPAD_RIGHT", 2)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"play kind=1 .*S2 E3", m, "épisode S2 E3 lancé", 10)
+expect(r"ready", m, "épisode prêt", 30)
+shot("lecture_episode", 4)
+key("KEYCODE_BACK"); key("KEYCODE_BACK")
+m = mark(); key("KEYCODE_BACK")
+expect(r"screen=home", m, "retour accueil", 10)
 
 # ---------- recherche dans tout le catalogue (155 000 titres) ----------
-tap("Rechercher", desc=True)
-shot("recherche_dialogue", 1)
+key("KEYCODE_SEARCH"); shot("recherche_dialogue", 1)
 write("Mistral")
-t0 = time.time()
-tap("RECHERCHER", tries=2) or tap("Rechercher", tries=2)
-d = wait_for("🔍", timeout=120)
-log(f"   ⏱ recherche dans tout le catalogue : {time.time() - t0:.1f} s" if d is not None else "   ⚠ recherche sans résultat")
+m = mark(); dialog_ok()
+expect(r"search n=[1-9]", m, "recherche dans tout le catalogue", 120)
 shot("recherche_resultats", 2)
-key("KEYCODE_BACK")
+m = mark(); key("KEYCODE_BACK")
+expect(r"screen=home", m, "retour accueil", 10)
 
 # ---------- compte, réglages, contrôle parental, playlists ----------
-tap("Mon compte")
-shot("mon_compte", 2)
+home_reset(); key("KEYCODE_DPAD_DOWN"); keys("KEYCODE_DPAD_RIGHT", 3)
+key("KEYCODE_DPAD_CENTER"); shot("mon_compte", 1.5)
 key("KEYCODE_BACK")
-key("KEYCODE_MENU")
-shot("reglages", 2)
-tap("Contrôle parental")
-shot("code_parental", 2)
-write("1234")
-tap("OK")
-shot("categories_verrouillees", 2)
+key("KEYCODE_MENU"); shot("reglages", 1.5)
+menu_pick(4); shot("code_parental", 1.5)
+write("1234"); dialog_ok()
+shot("categories_verrouillees", 1.5)
 key("KEYCODE_BACK")
-key("KEYCODE_MENU")
-tap("Mes playlists")
-shot("mes_playlists", 2)
-tap("Ajouter une playlist", contains=True)
-shot("ajout_playlist", 3)
+key("KEYCODE_MENU"); menu_pick(0); shot("mes_playlists", 1.5)
+m = mark(); menu_pick(1)
+expect(r"screen=login", m, "écran d'ajout de playlist", 10)
+shot("ajout_playlist", 1.5)
 key("KEYCODE_BACK")
 
 # ---------- bilan ----------
 mem = adb("shell", "dumpsys", "meminfo", PKG)
-m = re.search(r"TOTAL PSS:\s+(\d+)", mem) or re.search(r"TOTAL\s+(\d+)", mem)
-if m:
-    log(f"   💾 mémoire utilisée : {int(m.group(1)) // 1024} Mo")
+mm = re.search(r"TOTAL PSS:\s+(\d+)", mem) or re.search(r"TOTAL\s+(\d+)", mem)
+if mm:
+    log(f"   💾 mémoire utilisée : {int(mm.group(1)) // 1024} Mo")
 crash = adb("logcat", "-d", "-b", "crash")
 log("   💥 plantages : " + ("AUCUN" if not crash.strip() else "\n" + crash[-4000:]))
-errs = [l for l in adb("logcat", "-d", "*:E").splitlines() if "AndroidRuntime" in l or "com.ethan.iptv" in l]
-open("shots/rapport.txt", "w").write("\n".join(report) + "\n\n=== ERREURS ===\n" + "\n".join(errs[-200:]))
-print("=== RAPPORT ===\n" + "\n".join(report))
+errs = [l for l in logs() if "playerError" in l or "loginFailed" in l]
+if errs:
+    problem("erreurs de lecture/connexion : " + " ; ".join(e.split("SoleaTest:", 1)[-1] for e in errs[-5:]))
+log("BILAN : " + ("✅ tout est passé" if not problems else f"⚠ {len(problems)} problème(s)"))
+publish()

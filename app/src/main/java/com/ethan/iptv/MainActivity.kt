@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.util.Log
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -201,6 +202,7 @@ class MainActivity : AppCompatActivity() {
         previewView.player = player
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                trace("playerError ${error.errorCodeName}")
                 if (retries < 2) {               // coupure réseau : relance automatique
                     retries++
                     showStatus("Reconnexion…")
@@ -211,7 +213,7 @@ class MainActivity : AppCompatActivity() {
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_BUFFERING) showStatus("Chargement…", 0)
-                if (state == Player.STATE_READY) status.visibility = View.GONE
+                if (state == Player.STATE_READY) { status.visibility = View.GONE; trace("ready") }
                 if (state == Player.STATE_ENDED && current?.kind != LIVE) {
                     current?.let { prefs.edit().remove("pos:${it.url}").apply() }
                     if (screen == "player") back()
@@ -222,7 +224,11 @@ class MainActivity : AppCompatActivity() {
 
     // ======================= Navigation entre écrans =======================
 
+    /** Journal des étapes clés (lu par les tests automatiques, invisible pour l'utilisateur). */
+    private fun trace(msg: String) = Log.i("SoleaTest", msg)
+
     private fun show(name: String, push: Boolean = true) {
+        trace("screen=$name")
         if (screen.isNotEmpty()) currentFocus?.let { lastFocus[screen] = it }
         if (push && screen.isNotEmpty() && screen != name && screen != "loading" && screen != "login") stack.add(screen)
         screen = name
@@ -421,6 +427,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loginFailed(p: Profile, why: String) {
+        trace("loginFailed $why")
         editProfile(active)
         AlertDialog.Builder(this)
             .setTitle("Connexion impossible")
@@ -600,6 +607,7 @@ class MainActivity : AppCompatActivity() {
         itemsFor(m, c) { list ->
             if (curCat != c || mode != m) return@itemsFor
             shown = list.filter(::visible)
+            trace("list mode=$m cat=$c n=${shown.size}")
             listView.adapter = if (m == LIVE) ChannelAdapter() else PosterAdapter()
             catsView.adapter?.notifyDataSetChanged()
             if (shown.isEmpty()) {
@@ -734,6 +742,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (detail != item) return@runOnUiThread
                     seasons = s
+                    trace("seasons n=${s.size}")
                     curSeason = s.keys.firstOrNull() ?: 0
                     r.findViewById<TextView>(R.id.d_plot).text = info?.optString("plot") ?: ""
                     setMeta(item, if (s.isNotEmpty()) "${s.size} saison${if (s.size > 1) "s" else ""}" else "", info?.optString("genre") ?: "")
@@ -816,6 +825,7 @@ class MainActivity : AppCompatActivity() {
         saveProgress()
         current = item
         retries = 0
+        trace("play kind=${item.kind} name=${item.name}")
         recentItems.removeAll { it.favKey == item.favKey }
         recentItems.add(0, item)
         while (recentItems.size > 40) recentItems.removeAt(recentItems.size - 1)
@@ -1015,6 +1025,7 @@ class MainActivity : AppCompatActivity() {
                 if (gen != loadGen) return@runOnUiThread
                 status.visibility = View.GONE
                 searchResults = out
+                trace("search n=${out.size}")
                 if (out.isEmpty()) showStatus("Aucun résultat pour « $q ».") else openBrowse(SEARCH)
             }
         }
