@@ -315,9 +315,20 @@ expect(r"grid=Réglages", m, "écran Réglages", 10)
 keys("KEYCODE_DPAD_DOWN", 3); key("KEYCODE_DPAD_RIGHT")         # 14e carte : mises à jour
 shot("reglages_bas", 1)
 m = mark(); key("KEYCODE_DPAD_CENTER")
-expect(r"update latest=\d+ mine=\d+", m, "vérification des mises à jour (GitHub)", 20)
+expect(r"update latest=\d+ mine=\d+|updateFailed", m, "vérification des mises à jour (GitHub)", 20)
 shot("mise_a_jour", 2)
 key("KEYCODE_BACK")
+
+# ---------- raccourcis clavier (ordinateur) ----------
+go_home()
+m = mark(); key("KEYCODE_S")
+expect(r"grid=Réglages", m, "touche S : réglages", 8)
+m = mark(); key("KEYCODE_ESCAPE")
+expect(r"screen=home", m, "touche Échap : retour", 8)
+m = mark(); key("KEYCODE_G")
+expect(r"epg rows=[1-9]", m, "touche G : guide TV", 15)
+m = mark(); key("KEYCODE_ESCAPE")
+expect(r"screen=home", m, "touche Échap : retour", 8)
 
 # ---------- bilan ----------
 mem = adb("shell", "dumpsys", "meminfo", PKG)

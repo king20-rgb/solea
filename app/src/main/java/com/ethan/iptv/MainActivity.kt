@@ -125,6 +125,7 @@ class MainActivity : AppCompatActivity() {
     private var query = ""
     private var current: Item? = null
     private var retries = 0
+    private var altTried = false
     private var detail: Item? = null
     private var seasons: Map<Int, List<Episode>> = emptyMap()
     private var curSeason = 0
@@ -240,6 +241,21 @@ class MainActivity : AppCompatActivity() {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 trace("playerError ${error.errorCodeName}")
+                val c = current
+                if (c != null && c.kind == LIVE && !altTried && xt != null) {
+                    // beaucoup de chaînes ne marchent qu'en HLS ou qu'en TS : on essaie l'autre format avant d'abandonner
+                    altTried = true
+                    val alt = if (c.url.endsWith(".m3u8")) c.url.removeSuffix(".m3u8") + ".ts"
+                              else if (c.url.endsWith(".ts")) c.url.removeSuffix(".ts") + ".m3u8" else null
+                    if (alt != null) {
+                        trace("altFormat ${alt.substringAfterLast('.')}")
+                        showStatus("Autre format…", 0)
+                        val mi = MediaItem.Builder().setUri(alt)
+                        if (alt.endsWith(".m3u8")) mi.setMimeType(MimeTypes.APPLICATION_M3U8)
+                        player.setMediaItem(mi.build()); player.prepare(); player.playWhenReady = true
+                        return
+                    }
+                }
                 if (retries < 2) {               // coupure réseau : relance automatique
                     retries++
                     showStatus("Reconnexion…")
@@ -967,6 +983,7 @@ class MainActivity : AppCompatActivity() {
         saveProgress()
         current = item
         retries = 0
+        altTried = false
         trace("play kind=${item.kind} name=${item.name}")
         recentItems.removeAll { it.favKey == item.favKey }
         recentItems.add(0, item)
@@ -1018,7 +1035,7 @@ class MainActivity : AppCompatActivity() {
 
     // ======================= Mises à jour depuis l'app =======================
 
-    private val RELEASES = "https://api.github.com/repos/king20-rgb/solea/releases/latest"
+    private val RELEASES = "https://github.com/king20-rgb/solea/releases/latest"
 
     private fun myVersion(): Int = try {
         androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0)).toInt()
@@ -1034,16 +1051,19 @@ class MainActivity : AppCompatActivity() {
         if (manual) showStatus("Recherche d'une mise à jour…", 0)
         thread {
             try {
-                val o = JSONObject(Net.text(RELEASES))
-                val latest = o.optString("tag_name").substringAfter("build-").toIntOrNull() ?: 0
-                val assets = o.optJSONArray("assets")
-                val url = (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }
-                    .firstOrNull { it.optString("name").endsWith(".apk") }?.optString("browser_download_url")
+                val c = java.net.URL(RELEASES).openConnection() as java.net.HttpURLConnection
+                c.instanceFollowRedirects = false
+                c.connectTimeout = 15_000; c.readTimeout = 15_000
+                c.setRequestProperty("User-Agent", Net.UA)
+                val tag = (c.getHeaderField("Location") ?: "").substringAfterLast('/')
+                c.disconnect()
+                val latest = tag.substringAfter("build-").toIntOrNull() ?: 0
+                val url = "https://github.com/king20-rgb/solea/releases/download/$tag/Solea.apk"
                 val mine = myVersion()
                 runOnUiThread {
                     status.visibility = View.GONE
                     trace("update latest=$latest mine=$mine")
-                    if (latest > mine && url != null) {
+                    if (latest > mine) {
                         AlertDialog.Builder(this)
                             .setTitle("Nouvelle version de Soléa")
                             .setMessage("La version 1.0.$latest est disponible (tu as la 1.0.$mine).\nTes playlists et favoris sont conservés.")
@@ -1055,6 +1075,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: Exception) {
+                trace("updateFailed ${e.message}")
                 if (manual) runOnUiThread { showStatus("Impossible de vérifier les mises à jour pour l'instant.") }
             }
         }
@@ -1162,7 +1183,22 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         val k = event.keyCode
-        if (k == KeyEvent.KEYCODE_SEARCH && screen != "login" && screen != "loading") { askSearch(); return true }
+        if ((k == KeyEvent.KEYCODE_SEARCH || k == KeyEvent.KEYCODE_VOICE_ASSIST) && screen != "login" && screen != "loading") { voiceSearch(); return true }
+        val typing = currentFocus is EditText
+        if (!typing && screen != "login" && screen != "loading") {
+            when (k) {
+                KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_BUTTON_B -> { back(); return true }
+                KeyEvent.KEYCODE_SLASH, KeyEvent.KEYCODE_F -> if (screen != "player") { askSearch(); return true }
+                KeyEvent.KEYCODE_V -> { voiceSearch(); return true }
+                KeyEvent.KEYCODE_S -> if (screen != "grid" && screen != "player") { settingsScreen(); return true }
+                KeyEvent.KEYCODE_G -> if (screen == "home") { epgScreen(); return true }
+                KeyEvent.KEYCODE_SPACE -> if (screen == "player") {
+                    if (player.isPlaying) player.pause() else player.play(); showOsd(); return true
+                }
+                KeyEvent.KEYCODE_PAGE_UP -> if (screen == "player" && current?.kind == LIVE) { zap(-1); return true }
+                KeyEvent.KEYCODE_PAGE_DOWN -> if (screen == "player" && current?.kind == LIVE) { zap(1); return true }
+            }
+        }
         if (k == KeyEvent.KEYCODE_MENU) {
             when (screen) {
                 "player" -> if (sideOpen()) closeSide() else openSide()
@@ -1219,6 +1255,38 @@ class MainActivity : AppCompatActivity() {
 
     // ======================= Menus =======================
 
+    /** Recherche vocale (micro de la télécommande ou touche V) ; sans reconnaissance vocale sur l'appareil : champ de texte. */
+    private fun voiceSearch() {
+        try {
+            val i = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Dis le nom d'une chaîne, d'un film ou d'une série")
+            @Suppress("DEPRECATION") startActivityForResult(i, 77)
+            trace("voice")
+        } catch (e: Exception) {
+            toast("Pas de reconnaissance vocale sur cet appareil : tape ta recherche")
+            askSearch()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 77 && resultCode == RESULT_OK) {
+            val said = data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!said.isNullOrEmpty()) { query = said; trace("voiceResult"); runSearch() }
+        }
+    }
+
+    /** Recherche lancée depuis l'extérieur (assistant vocal : « cherche … dans Soléa »). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val q = intent.getStringExtra(android.app.SearchManager.QUERY)?.trim()
+        if (!q.isNullOrEmpty() && screen != "login" && screen != "loading") { query = q; runSearch() }
+    }
+
     private fun askSearch() {
         if (screen == "login" || screen == "loading") return
         val input = EditText(this).apply {
@@ -1234,6 +1302,7 @@ class MainActivity : AppCompatActivity() {
                 query = input.text.toString().trim()
                 if (query.isNotEmpty()) runSearch()
             }
+            .setNeutralButton("🎤 Parler") { _, _ -> voiceSearch() }
             .setNegativeButton("Annuler", null)
             .show()
     }
