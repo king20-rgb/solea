@@ -97,49 +97,93 @@ object Names {
     /** Catégories et contenus adultes : jamais affichés dans Soléa. */
     val ADULT = Regex("adult|xxx|\\+18|18\\+|porn|erot|sexy|for adults", RegexOption.IGNORE_CASE)
 
-    private val PREFIX = Regex("^\\s*[\\[(]?([A-Za-z0-9+&]{1,6})[\\])]?\\s*[:|]\\s*")
+    private val PREFIX = Regex("^\\s*[\\[(]?([A-Za-z0-9+&][A-Za-z0-9+&-]{0,8})[\\])]?\\s*[:|]\\s*")
     private val SPACES = Regex("\\s{2,}")
+    private val TAGS = Regex(
+        "^((8K|4K|FHD|UHD|HD)\\s*)?EXCLUSIVE$|^ALL$|^\\(?\\d{4}-\\d{2}-\\d{2}.*|^\\d{1,2}:\\d{2}.*|^(MON|TUE|WED|THU|FRI|SAT|SUN)\\s+\\d.*",
+        RegexOption.IGNORE_CASE
+    )
+    private val STATE = Regex("^(LIVE|NEXT|END|ENDED|UPCOMING|SOON|REPLAY)$", RegexOption.IGNORE_CASE)
+    private val PAREN = Regex("\\(([^()]*[A-Za-z][^()]*)\\)")
+    private val DATEP = Regex("\\(\\d{4}-\\d{2}-\\d{2}[^)]*\\)")
+    private val BALL = Regex("(?<=[A-Za-z])⚽(?=[A-Za-z])")
+    private val WORDPART = Regex("[^/\\-]+")
+    private val KEEP = setOf(
+        "DAZN", "ESPN", "HEVC", "UEFA", "FIFA", "WNBA", "NCAA", "CNBC", "MSNBC", "RTBF", "TVNZ", "SSPORT", "ARTE",
+        "NHK", "MBC", "OSN", "BBC", "ITV", "RAI", "RTL", "NOS", "NPO", "ORF", "SRF", "TSN", "TVE", "DSTV", "HBO",
+        "AMC", "CNN", "FOX", "NBC", "CBS", "ABC", "TLC", "MTV", "VH1", "EPL", "MLS", "NBA", "NFL", "NHL", "MLB",
+        "WWE", "UFC", "PPV", "VIP", "TNT", "TF1", "LCI", "RMC", "BFM", "TMC", "TFX", "CMT", "ZDF", "ARD", "SVT",
+        "DR1", "TV2", "TV3", "TV4", "SKY"
+    )
+    private val MAP = mapOf("BEIN" to "beIN", "DISCOVERY+" to "Discovery+", "CANAL+" to "Canal+", "PARAMOUNT+" to "Paramount+")
+    private val SMALL = setOf("AND", "THE", "OF", "DE", "DU", "DES", "LA", "LE", "LES", "ET", "EN", "AU", "Y", "DEL", "DI", "X", "V", "VS")
 
     /** Retire symboles décoratifs, exposants (ᴴᴰ ᴿᴬᵂ…) et émojis. */
-    private fun stripSymbols(s: String): String {
+    private fun stripSymbols(raw: String): String {
+        val s = BALL.replace(raw, "O")          // « SP⚽RTS » → « SPORTS »
         val sb = StringBuilder()
         var i = 0
         while (i < s.length) {
             val cp = s.codePointAt(i)
             val t = Character.getType(cp)
-            val keep = t != Character.OTHER_SYMBOL.toInt() && t != Character.MODIFIER_LETTER.toInt() &&
-                t != Character.MODIFIER_SYMBOL.toInt() && t != Character.SURROGATE.toInt() &&
-                !(cp in 0x1D00..0x1DBF) && !(cp in 0x2070..0x209F)
-            if (keep) sb.appendCodePoint(cp) else sb.append(' ')
+            val drop = t == Character.OTHER_SYMBOL.toInt() || t == Character.MODIFIER_LETTER.toInt() ||
+                t == Character.MODIFIER_SYMBOL.toInt() || t == Character.SURROGATE.toInt() ||
+                cp in 0x1D00..0x1DBF || cp in 0x2070..0x209F
+            if (drop) sb.append(' ') else sb.appendCodePoint(cp)
             i += Character.charCount(cp)
         }
         return sb.toString()
     }
 
-    /** « UK: GOLD 4K ◉ » → « Gold 4K » ; « FR| EURO SPORT ᴿᴬᵂ » → « Euro Sport ». */
+    /** Majuscules adoucies, en gardant les sigles et marques connus. */
     private fun soften(s: String): String {
         if (s.any { it.isLowerCase() }) return s
-        val small = setOf("AND", "THE", "OF", "DE", "DU", "DES", "LA", "LE", "LES", "ET", "EN", "AU", "Y", "DEL", "DI")
         return s.split(' ').mapIndexed { i, w ->
+            val u = w.uppercase()
             when {
-                i > 0 && w in small -> w.lowercase()
-                w.length <= 3 || w.any { it.isDigit() } || w.contains('+') -> w
-                else -> w.lowercase().replaceFirstChar { it.uppercase() }
+                u in MAP -> MAP.getValue(u)
+                u in KEEP -> u
+                i > 0 && u in SMALL -> w.lowercase()
+                w.length <= 2 || w.any { it.isDigit() } || w.contains('+') || w.startsWith("(") -> w
+                else -> WORDPART.replace(w) { m -> m.value.lowercase().replaceFirstChar { it.uppercase() } }
             }
         }.joinToString(" ")
     }
 
-    fun channel(raw: String): String {
-        val s = stripSymbols(raw).replace(PREFIX, "")
-        val clean = SPACES.replace(soften(s.trim().trim('|', '-', ':', '•', '#', ' ')), " ").trim()
-        return clean.ifEmpty { raw.trim() }
+    private fun simple(raw: String): String {
+        val s = DATEP.replace(PREFIX.replaceFirst(stripSymbols(raw), ""), "")
+        val c = SPACES.replace(soften(s.trim().trim('|', '-', ':', '•', '#', ' ')), " ").trim()
+        return c.ifEmpty { raw.trim() }
     }
 
-    /** Catégories : on garde le pays en tête, plus lisible : « FR| EURO SPORT ᴿᴬᵂ » → « FR · Euro Sport ». */
+    /**
+     * Nom de chaîne propre :
+     * « UK: GOLD 4K ◉ » → « Gold 4K » ;
+     * « Next | Match A - B | … | 8K EXCLUSIVE | ES: DAZN PPV 23 » → « DAZN PPV 23 · Match A - B ».
+     */
+    fun channel(raw: String): String {
+        val parts = stripSymbols(raw).split('|').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size <= 1) return simple(raw)
+        val ci = parts.indexOfLast { PREFIX.containsMatchIn(it) }
+        var chan = if (ci >= 0) simple(parts[ci]) else ""
+        var skip0 = false
+        if (chan.isEmpty()) {
+            PAREN.find(parts[0])?.let { chan = simple(it.groupValues[1]); skip0 = true }
+        }
+        if (chan.isEmpty()) return simple(raw)
+        val noEvent = parts.any { it.contains("NO EVENT", ignoreCase = true) }
+        val event = parts.withIndex().firstOrNull { (i, p) ->
+            i != ci && !(i == 0 && skip0) && !TAGS.matches(p) && !STATE.matches(p) &&
+                !p.contains("NO EVENT", ignoreCase = true) && simple(DATEP.replace(p, "")).isNotEmpty()
+        }?.let { simple(DATEP.replace(it.value, "")) }
+        return if (noEvent || event.isNullOrEmpty()) chan else "$chan · $event"
+    }
+
+    /** Catégories : on garde le pays en tête : « FR| EURO SPORT ᴿᴬᵂ » → « FR · Euro Sport ». */
     fun category(raw: String): String {
         val s = stripSymbols(raw)
         val m = PREFIX.find(s)
-        val body = SPACES.replace(soften(s.replace(PREFIX, "").trim().trim('|', '-', ':', '#', ' ')), " ").trim()
+        val body = SPACES.replace(soften(PREFIX.replaceFirst(s, "").trim().trim('|', '-', ':', '#', ' ')), " ").trim()
         val country = m?.groupValues?.get(1)?.uppercase()
         return when {
             body.isEmpty() -> raw.trim()
