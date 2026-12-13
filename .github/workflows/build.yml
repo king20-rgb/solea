@@ -23,12 +23,12 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk IPTV-Player.apk
+          cp app/build/outputs/apk/release/app-release.apk Solea.apk
 
       - name: Publier l'APK (lien fixe pour Downloader)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: IPTV Player build ${{ github.run_number }}
-          files: IPTV-Player.apk
+          name: Soléa build ${{ github.run_number }}
+          files: Solea.apk
           make_latest: true

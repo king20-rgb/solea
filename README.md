@@ -33,7 +33,7 @@ bleu nuit, orange coucher de soleil, turquoise, police Outfit.
 1. **Le plus simple** : autoriser dans claude.ai (Réglages › Capacités) les domaines `dl.google.com`, `maven.google.com`,
    `repo.maven.apache.org`, `services.gradle.org`, `plugins.gradle.org` : Claude compile et envoie l'APK.
 2. **GitHub** : envoyer ce dossier dans un dépôt public ; l'onglet Actions compile l'APK (≈ 5 min). Lien fixe :
-   `https://github.com/TON-PSEUDO/TON-DEPOT/releases/latest/download/IPTV-Player.apk`
+   `https://github.com/king20-rgb/solea/releases/latest/download/Solea.apk`
 3. **Android Studio** sur Mac : ouvrir le dossier, puis Build › Build APK(s).
 
 ## Installer sur le Fire TV Stick
