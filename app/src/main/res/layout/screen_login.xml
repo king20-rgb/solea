@@ -11,9 +11,9 @@
             <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="0dp" android:text="a" android:textColor="@color/sun" android:textSize="22sp" />
         </LinearLayout>
         <View android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
-        <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Toute ta TV," android:textSize="38sp" />
-        <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="une seule télécommande." android:textColor="@color/sun" android:textSize="38sp" />
-        <TextView style="@style/T" android:layout_width="380dp" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:lineSpacingExtra="4dp"
+        <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Toute ta TV," android:textSize="30sp" />
+        <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="une seule télécommande." android:textColor="@color/sun" android:textSize="30sp" />
+        <TextView style="@style/T" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:lineSpacingExtra="4dp"
             android:text="Connecte ton compte Xtream Codes ou ta playlist M3U. Tes chaînes, films et séries arrivent rangés et prêts à regarder." android:textColor="@color/mute" />
         <View android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1.2" />
     </LinearLayout>

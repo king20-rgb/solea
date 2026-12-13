@@ -91,9 +91,19 @@ def tap_field_after(label):
     log(f"   ⚠ champ introuvable après « {label} »")
     return False
 
-def write(text):
+def ime_shown():
+    return "mInputShown=true" in adb("shell", "dumpsys", "input_method")
+
+def hide_ime():
+    if ime_shown():
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        time.sleep(0.8)
+
+def write(text, hide=True):
     adb("shell", "input", "text", text.replace(" ", "%s"))
     time.sleep(0.5)
+    if hide:
+        hide_ime()
 
 # ---------- préparation : écran 1080p comme un Fire TV, sans clavier virtuel ----------
 adb("shell", "wm", "size", "1920x1080")
