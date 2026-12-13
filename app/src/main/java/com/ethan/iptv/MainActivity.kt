@@ -156,7 +156,11 @@ class MainActivity : AppCompatActivity() {
         listView = findViewById(R.id.b_list)
         seasonsView = findViewById(R.id.d_seasons)
         epsView = findViewById(R.id.d_eps)
-        listOf(catsView, listView, seasonsView, epsView).forEach { it.itemAnimator = null }
+        listOf(catsView, listView, seasonsView, epsView).forEach {
+            it.itemAnimator = null
+            it.setHasFixedSize(true)
+            it.setItemViewCacheSize(24)
+        }
         catsView.layoutManager = LinearLayoutManager(this)
         seasonsView.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
         epsView.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
@@ -650,6 +654,23 @@ class MainActivity : AppCompatActivity() {
                     if (i >= 0) listView.adapter?.notifyItemChanged(i)
                 }
             }
+        }
+    }
+
+    /** Donne la sélection à la catégorie affichée (utilisé par ◀ depuis la liste). */
+    private fun focusCat() {
+        val i = cats.indexOf(curCat).coerceAtLeast(0)
+        val lm = catsView.layoutManager as LinearLayoutManager
+        lm.scrollToPositionWithOffset(i, catsView.height / 3)
+        catsView.post { (catsView.findViewHolderForAdapterPosition(i)?.itemView ?: catsView.getChildAt(0))?.requestFocus() }
+    }
+
+    /** ◀ sur la 1re colonne d'une liste ou d'une grille → catégories. */
+    private fun leftToCats(v: View, column: Int) {
+        v.setOnKeyListener { _, code, e ->
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT && e.action == KeyEvent.ACTION_DOWN && column == 0) {
+                focusCat(); true
+            } else false
         }
     }
 
@@ -1278,7 +1299,6 @@ class MainActivity : AppCompatActivity() {
     private fun zoom(v: View, scale: Float, also: ((Boolean) -> Unit)? = null) {
         v.setOnFocusChangeListener { view, f ->
             view.animate().scaleX(if (f) scale else 1f).scaleY(if (f) scale else 1f).setDuration(130).start()
-            view.translationZ = if (f) dp(6f) else 0f
             also?.invoke(f)
         }
     }
@@ -1350,6 +1370,7 @@ class MainActivity : AppCompatActivity() {
             }
             v.isSelected = c == current
             zoom(v, 1.02f) { f -> if (f) showEpg(c) }
+            leftToCats(v, 0)
             v.setOnClickListener {
                 if (current == c) goFull() else {
                     val old = shown.indexOf(current)
@@ -1402,6 +1423,7 @@ class MainActivity : AppCompatActivity() {
                 visibility = if (it.kind == MOVIE && p > 0.01f) View.VISIBLE else View.GONE
             }
             zoom(v, 1.07f)
+            leftToCats(v, position % 5)
             v.setOnClickListener { _ ->
                 if (it.kind == LIVE) { play(it); goFull() } else openDetail(it)
             }

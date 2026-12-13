@@ -184,7 +184,8 @@ keys("KEYCODE_DPAD_UP", 50, 0.1)
 keys("KEYCODE_DPAD_DOWN", 7, 0.3)
 key("KEYCODE_DPAD_CENTER")
 shot("categorie_adultes_code_demande", 1.5)
-key("KEYCODE_BACK")
+hide_ime()
+key("KEYCODE_BACK")          # ferme le dialogue du code
 m = mark(); key("KEYCODE_BACK")
 expect(r"screen=home", m, "retour accueil", 10)
 
