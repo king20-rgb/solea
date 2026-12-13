@@ -184,7 +184,7 @@ for pat in [r"Total frames rendered: \d+", r"Janky frames: [^\n]+", r"50th perce
 
 # ◀ depuis le bas de la liste : doit revenir sur la catégorie en cours
 m = mark(); key("KEYCODE_DPAD_LEFT")
-expect(r"catFocus=Pays", m, "◀ ramène à la catégorie en cours", 5)
+expect(r"catFocus=.*Pays", m, "◀ ramène à la catégorie en cours", 5)
 shot("retour_categories", 0.5)
 m = mark(); key("KEYCODE_BACK")
 expect(r"screen=home", m, "retour accueil", 10)
@@ -238,7 +238,7 @@ m = mark(); key("KEYCODE_BACK")
 expect(r"screen=home", m, "retour accueil", 10)
 
 # ---------- mon compte (raccourci de l'accueil) ----------
-home_reset(); key("KEYCODE_DPAD_DOWN"); keys("KEYCODE_DPAD_RIGHT", 3)
+home_reset(); key("KEYCODE_DPAD_DOWN"); keys("KEYCODE_DPAD_RIGHT", 4)
 m = mark(); key("KEYCODE_DPAD_CENTER")
 expect(r"grid=Mon compte", m, "écran Mon compte", 10)
 shot("mon_compte", 1.5)
@@ -246,7 +246,7 @@ m = mark(); key("KEYCODE_BACK")
 expect(r"screen=home", m, "retour accueil", 10)
 
 # ---------- guide TV en grille ----------
-home_reset(); key("KEYCODE_DPAD_DOWN")
+home_reset(); key("KEYCODE_DPAD_DOWN"); keys("KEYCODE_DPAD_LEFT", 3)
 m = mark(); key("KEYCODE_DPAD_CENTER")
 expect(r"epg rows=[1-9]", m, "guide TV en grille", 20)
 shot("guide_tv_grille", 4)
@@ -263,8 +263,10 @@ key("KEYCODE_DPAD_DOWN"); keys("KEYCODE_DPAD_RIGHT", 2)          # 6e carte : co
 m = mark(); key("KEYCODE_DPAD_CENTER")
 expect(r"pinDialog", m, "code parental demandé", 5)
 shot("code_parental", 1.5)
-write("1234")
-m = mark(); dialog_ok()
+m = mark()
+for k in ("KEYCODE_1", "KEYCODE_2", "KEYCODE_3", "KEYCODE_4"):
+    key(k, pause=0.4)
+expect(r"pinOk", m, "code parental accepté (pavé numérique)", 5)
 expect(r"grid=Contrôle parental", m, "écran Contrôle parental", 10)
 shot("controle_parental", 1.5)
 m = mark(); key("KEYCODE_BACK")

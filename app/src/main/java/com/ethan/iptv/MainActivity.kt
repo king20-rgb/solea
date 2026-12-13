@@ -5,7 +5,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
 import android.util.Log
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -1522,27 +1521,57 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Code parental avec pavé numérique (télécommande) ; les touches chiffres marchent aussi. */
     private fun requirePin(onOk: () -> Unit) {
         trace("pinDialog")
         val pin = prefs.getString("pin", "") ?: ""
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            hint = if (pin.isEmpty()) "Nouveau code (4 chiffres minimum)" else "Code PIN"
+        val creating = pin.isEmpty()
+        val v = layoutInflater.inflate(R.layout.dialog_pin, null)
+        val msg = v.findViewById<TextView>(R.id.pin_msg)
+        val dots = v.findViewById<TextView>(R.id.pin_dots)
+        val pad = v.findViewById<android.widget.GridLayout>(R.id.pin_pad)
+        msg.text = if (creating) "Choisis un code à 4 chiffres" else "Entre ton code"
+        val dialog = AlertDialog.Builder(this).setView(v).create()
+        var typed = ""
+        fun render() {
+            dots.text = (0 until 4).joinToString("   ") { if (it < typed.length) "●" else "○" }
         }
-        AlertDialog.Builder(this)
-            .setTitle(if (pin.isEmpty()) "Créer le code parental" else "Contrôle parental")
-            .setView(input)
-            .setPositiveButton("OK") { _, _ ->
-                val v = input.text.toString()
+        fun press(key: String) {
+            if (key == "⌫") typed = typed.dropLast(1) else if (typed.length < 4) typed += key
+            render()
+            if (typed.length == 4) {
                 when {
-                    pin.isEmpty() && v.length >= 4 -> { prefs.edit().putString("pin", v).apply(); onOk() }
-                    pin.isEmpty() -> toast("4 chiffres minimum")
-                    v == pin -> onOk()
-                    else -> toast("Code incorrect")
+                    creating -> { prefs.edit().putString("pin", typed).apply(); trace("pinOk"); dialog.dismiss(); onOk() }
+                    typed == pin -> { trace("pinOk"); dialog.dismiss(); onOk() }
+                    else -> { typed = ""; render(); msg.text = "Code incorrect, réessaie" }
                 }
             }
-            .setNegativeButton("Annuler", null)
-            .show()
+        }
+        render()
+        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "✕", "0", "⌫")
+        var firstKey: View? = null
+        for (k in keys) {
+            val b = layoutInflater.inflate(R.layout.item_season, pad, false) as TextView
+            b.text = k
+            b.gravity = android.view.Gravity.CENTER
+            b.textSize = 20f
+            b.setOnFocusChangeListener { _, f -> b.setTextColor(if (f) col(R.color.onsun) else col(R.color.ink)) }
+            b.setOnClickListener { if (k == "✕") dialog.dismiss() else press(k) }
+            pad.addView(b, android.widget.GridLayout.LayoutParams().apply {
+                width = dp(68f).toInt(); height = dp(52f).toInt()
+                setMargins(dp(5f).toInt(), dp(5f).toInt(), dp(5f).toInt(), dp(5f).toInt())
+            })
+            if (firstKey == null) firstKey = b
+        }
+        dialog.setOnKeyListener { _, code, e ->
+            if (e.action == KeyEvent.ACTION_DOWN && code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
+                press((code - KeyEvent.KEYCODE_0).toString()); true
+            } else if (e.action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_DEL) {
+                press("⌫"); true
+            } else false
+        }
+        dialog.show()
+        firstKey?.post { firstKey?.requestFocus() }
     }
 
     // ======================= Petits outils d'interface =======================

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_horizontal"
+    android:orientation="vertical" android:padding="24dp">
+    <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Contrôle parental" android:textSize="20sp" />
+    <TextView android:id="@+id/pin_msg" style="@style/T.Mute" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:textSize="14sp" />
+    <TextView android:id="@+id/pin_dots" style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:layout_marginBottom="14dp" android:textColor="@color/sun" android:textSize="26sp" />
+    <GridLayout android:id="@+id/pin_pad" android:layout_width="wrap_content" android:layout_height="wrap_content" android:columnCount="3" />
+</LinearLayout>
