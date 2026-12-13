@@ -662,7 +662,10 @@ class MainActivity : AppCompatActivity() {
         val i = cats.indexOf(curCat).coerceAtLeast(0)
         val lm = catsView.layoutManager as LinearLayoutManager
         lm.scrollToPositionWithOffset(i, catsView.height / 3)
-        catsView.post { (catsView.findViewHolderForAdapterPosition(i)?.itemView ?: catsView.getChildAt(0))?.requestFocus() }
+        catsView.post {
+            val ok = (catsView.findViewHolderForAdapterPosition(i)?.itemView ?: catsView.getChildAt(0))?.requestFocus() ?: false
+            trace("focusCat cat=$curCat ok=$ok")
+        }
     }
 
     /** ◀ sur la 1re colonne d'une liste ou d'une grille → catégories. */
@@ -1174,6 +1177,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requirePin(onOk: () -> Unit) {
+        trace("pinDialog")
         val pin = prefs.getString("pin", "") ?: ""
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -1338,6 +1342,7 @@ class MainActivity : AppCompatActivity() {
                 else -> cache["$mode:${catId(mode, c)}"]?.size?.toString() ?: ""
             }
             v.isSelected = c == curCat
+            v.setOnFocusChangeListener { _, f -> if (f) trace("catFocus=$c") }
             v.setOnClickListener {
                 if (isLocked) requirePin {
                     unlocked = true

@@ -178,11 +178,16 @@ for pat in [r"Total frames rendered: \d+", r"Janky frames: [^\n]+", r"50th perce
     if mm:
         log("   🎞 " + mm.group(0))
 
+# ◀ depuis le bas de la liste : doit revenir sur la catégorie en cours
+m = mark(); key("KEYCODE_DPAD_LEFT")
+expect(r"catFocus=Pays", m, "◀ ramène à la catégorie en cours", 5)
+shot("retour_categories", 0.5)
 # catégorie adulte : doit demander le code
-key("KEYCODE_DPAD_LEFT")
 keys("KEYCODE_DPAD_UP", 50, 0.1)
-keys("KEYCODE_DPAD_DOWN", 7, 0.3)
-key("KEYCODE_DPAD_CENTER")
+m = mark(); keys("KEYCODE_DPAD_DOWN", 7, 0.3)
+expect(r"catFocus=Adultes", m, "sélection de la catégorie adulte", 5)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"pinDialog", m, "code parental demandé", 5)
 shot("categorie_adultes_code_demande", 1.5)
 hide_ime()
 key("KEYCODE_BACK")          # ferme le dialogue du code
