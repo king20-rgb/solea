@@ -312,7 +312,7 @@ key("KEYCODE_BACK")
 go_home(); home_reset()
 m = mark(); key("KEYCODE_MENU")
 expect(r"grid=Réglages", m, "écran Réglages", 10)
-keys("KEYCODE_DPAD_DOWN", 3); key("KEYCODE_DPAD_RIGHT")         # 14e carte : mises à jour
+keys("KEYCODE_DPAD_DOWN", 4); key("KEYCODE_DPAD_RIGHT")         # 14e carte : mises à jour
 shot("reglages_bas", 1)
 m = mark(); key("KEYCODE_DPAD_CENTER")
 expect(r"update latest=\d+ mine=\d+|updateFailed", m, "vérification des mises à jour (GitHub)", 20)
