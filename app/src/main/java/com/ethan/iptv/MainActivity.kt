@@ -341,6 +341,15 @@ class MainActivity : AppCompatActivity() {
         r.findViewById<View>(R.id.lg_xt).setOnClickListener { loginXtream = true; refreshLogin() }
         r.findViewById<View>(R.id.lg_m3u).setOnClickListener { loginXtream = false; refreshLogin() }
         r.findViewById<View>(R.id.lg_go).setOnClickListener { submitLogin() }
+        r.findViewById<EditText>(R.id.lg_url).apply {
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setOnEditorActionListener { _, id, ev ->
+                if (id == android.view.inputmethod.EditorInfo.IME_ACTION_GO || id == android.view.inputmethod.EditorInfo.IME_ACTION_DONE ||
+                    (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN)) {
+                    submitLogin(); true
+                } else false
+            }
+        }
         r.findViewById<View>(R.id.lg_demo).setOnClickListener {
             profiles += Profile("Chaînes gratuites", false, "", "", DEFAULT_URL, "")
             use(profiles.size - 1)
@@ -374,7 +383,13 @@ class MainActivity : AppCompatActivity() {
         r.findViewById<EditText>(R.id.lg_url).hint = if (loginXtream) "http://serveur.com:8080" else "https://…/playlist.m3u"
     }
 
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        currentFocus?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
+    }
+
     private fun submitLogin() {
+        hideKeyboard()
         val r = screens["login"]!!
         val user = r.findViewById<EditText>(R.id.lg_user).text.toString().trim()
         val pass = r.findViewById<EditText>(R.id.lg_pass).text.toString().trim()
@@ -1568,6 +1583,29 @@ class MainActivity : AppCompatActivity() {
 
     private fun inflate(parent: ViewGroup, layout: Int): View =
         LayoutInflater.from(parent.context).inflate(layout, parent, false)
+
+    inner class RowAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        init { setHasStableIds(true) }
+        override fun getItemId(position: Int) = (gridRows[position].title + "#" + position).hashCode().toLong()
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_setting))
+        override fun getItemCount() = gridRows.size
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
+            val r = gridRows[position]
+            val v = h.itemView
+            v.findViewById<ImageView>(R.id.s_icon).setImageResource(r.icon)
+            v.findViewById<TextView>(R.id.s_title).text = r.title
+            v.findViewById<TextView>(R.id.s_sub).apply {
+                text = r.sub
+                visibility = if (r.sub.isEmpty()) View.GONE else View.VISIBLE
+            }
+            v.findViewById<View>(R.id.s_switch).apply {
+                visibility = if (r.on == null) View.GONE else View.VISIBLE
+                if (r.on != null) setBackgroundResource(if (r.on) R.drawable.switch_on else R.drawable.switch_off)
+            }
+            zoom(v, 1.03f)
+            v.setOnClickListener { r.action?.invoke() }
+        }
+    }
 
     inner class CatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         init { setHasStableIds(true) }
