@@ -1,5 +1,5 @@
 """Faux serveur Xtream Codes pour tester Soléa de bout en bout (données et vidéos de démo)."""
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -36,7 +36,8 @@ ALL_SER_CATS = SER_CATS + [f"Séries {i}" for i in range(N_SER_CATS - len(SER_CA
 LIVE = [{"num": i + 1, "name": CHANNELS[i] if i < len(CHANNELS) else f"Chaîne {i}", "stream_id": 100 + i,
          "stream_icon": "", "epg_channel_id": f"c{i}" if i < len(CHANNELS) else "",
          "category_id": str(CH_CAT[i] if i < len(CHANNELS) else len(LIVE_CATS) + 1 + i % (N_LIVE_CATS - len(LIVE_CATS))),
-         "is_adult": "1" if i < len(CHANNELS) and CH_CAT[i] == 6 else "0"} for i in range(N_LIVE)]
+         "is_adult": "1" if i < len(CHANNELS) and CH_CAT[i] == 6 else "0",
+         "tv_archive": 1 if i < len(CHANNELS) else 0, "tv_archive_duration": 3 if i < len(CHANNELS) else 0} for i in range(N_LIVE)]
 VOD = [{"name": MOVIES[i] if i < len(MOVIES) else f"Film {i}", "stream_id": 200000 + i, "stream_icon": "",
         "category_id": str(i % 4 + 1 if i < len(MOVIES) else 5 + i % (N_VOD_CATS - 4)), "container_extension": "mkv" if i % 2 else "mp4",
         "rating": str(5 + i % 5) + ".5", "year": str(2000 + i % 26), "is_adult": "0"} for i in range(N_VOD)]
@@ -48,14 +49,14 @@ def by_cat(lst, q):
     c = q.get("category_id", [None])[0]
     return lst if c is None else [x for x in lst if x["category_id"] == c]
 
-def short_epg(sid):
+def short_epg(sid, first=-1):
     import base64
     now = int(time.time()) // 1800 * 1800
     b = lambda t: base64.b64encode(t.encode()).decode()
     titles = ["Le Journal", "Grand match", "Film : Les Calanques", "Météo", "Documentaire", "Top 50"]
     return {"epg_listings": [{"title": b(titles[(sid + k) % 6]), "description": b("Programme de démonstration."),
                               "start_timestamp": str(now + k * 1800), "stop_timestamp": str(now + (k + 1) * 1800)}
-                             for k in range(-1, 6)]}
+                             for k in range(first, 6)]}
 
 def api(q):
     a = q.get("action", [""])[0]
@@ -71,6 +72,8 @@ def api(q):
         return by_cat(LIVE, q)
     if a == "get_short_epg":
         return short_epg(int(q.get("stream_id", ["0"])[0]))
+    if a == "get_simple_data_table":
+        return short_epg(int(q.get("stream_id", ["0"])[0]), first=-8)
     if a == "get_vod_categories":
         return [{"category_id": str(i + 1), "category_name": n} for i, n in enumerate(ALL_VOD_CATS)]
     if a == "get_vod_streams":
@@ -141,6 +144,11 @@ class H(BaseHTTPRequestHandler):
             return self.file(f"{ROOT}/hls/{name}", "video/mp2t")
         if p.startswith("/live/") and name.endswith(".m3u8"):
             return self.file(f"{ROOT}/hls/live.m3u8", "application/vnd.apple.mpegurl")
+        if p.startswith("/timeshift/"):
+            # format Xtream : /timeshift/user/pass/durée_min/AAAA-MM-JJ:HH-MM/id.ts
+            if re.fullmatch(r"/timeshift/test/test/\d+/\d{4}-\d\d-\d\d:\d\d-\d\d/\d+\.ts", p):
+                return self.file(f"{ROOT}/hls/seg000.ts", "video/mp2t")
+            return self.send(b"bad timeshift url", "text/plain", 404)
         if p.startswith("/live/") and name.endswith(".ts"):
             return self.file(f"{ROOT}/hls/seg000.ts", "video/mp2t")
         if p.startswith("/movie/") or p.startswith("/series/"):

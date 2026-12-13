@@ -29,6 +29,7 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
     private val q = "username=${URLEncoder.encode(user, "UTF-8")}&password=${URLEncoder.encode(pass, "UTF-8")}"
     private val api = "$base/player_api.php?$q"
     private var ext = "m3u8"
+    private var tz: java.util.TimeZone = java.util.TimeZone.getDefault()
     private val catNames = HashMap<String, String>()   // "kind:id" -> nom
 
     companion object {
@@ -44,7 +45,8 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
 
         private val FIELDS = setOf(
             "name", "num", "stream_icon", "cover", "epg_channel_id", "category_id", "stream_id", "series_id",
-            "container_extension", "rating", "year", "releaseDate", "release_date", "is_adult"
+            "container_extension", "rating", "year", "releaseDate", "release_date", "is_adult",
+            "tv_archive", "tv_archive_duration"
         )
     }
 
@@ -87,7 +89,8 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
                 val id = m["stream_id"] ?: return null
                 Item(LIVE, id, Names.channel(m["name"] ?: id), m["stream_icon"] ?: "", group(LIVE, m, "Chaînes"),
                     "$base/live/$user/$pass/$id.$ext", m["epg_channel_id"] ?: "", "", "",
-                    m["num"]?.toIntOrNull() ?: 0, adult)
+                    m["num"]?.toIntOrNull() ?: 0, adult,
+                    if (m["tv_archive"] == "1") (m["tv_archive_duration"]?.toIntOrNull() ?: 1).coerceAtLeast(1) else 0)
             }
             MOVIE -> {
                 val id = m["stream_id"] ?: return null
@@ -121,6 +124,7 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
         val st = ui.optString("status", "")
         if (st.isNotEmpty() && !st.equals("Active", true)) throw Exception("compte $st")
 
+        auth.optJSONObject("server_info")?.optString("timezone")?.takeIf { it.isNotEmpty() }?.let { tz = java.util.TimeZone.getTimeZone(it) }
         val formats = ui.optJSONArray("allowed_output_formats")?.toString() ?: ""
         ext = if (!forceTs && (formats.isEmpty() || formats.contains("m3u8"))) "m3u8" else "ts"
         val exp = ui.optString("exp_date", "").toLongOrNull()
@@ -165,8 +169,21 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
     }
 
     /** Guide TV court d'une chaîne (programme en cours + suivants), sans télécharger le XMLTV géant. */
-    fun shortEpg(streamId: String): List<Prog> = try {
-        val o = JSONObject(Net.text("$api&action=get_short_epg&stream_id=$streamId&limit=8"))
+    fun shortEpg(streamId: String): List<Prog> = epg("$api&action=get_short_epg&stream_id=$streamId&limit=8")
+
+    /** Guide complet d'une chaîne avec replay (programmes passés inclus). */
+    fun fullEpg(streamId: String): List<Prog> =
+        epg("$api&action=get_simple_data_table&stream_id=$streamId").ifEmpty { shortEpg(streamId) }
+
+    /** Lien de replay d'un programme passé (format Xtream « timeshift », heure du serveur). */
+    fun replayUrl(streamId: String, start: Long, stop: Long): String {
+        val f = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).apply { timeZone = tz }
+        val minutes = ((stop - start) / 60_000L).coerceAtLeast(1)
+        return "$base/timeshift/$user/$pass/$minutes/${f.format(Date(start))}/$streamId.ts"
+    }
+
+    private fun epg(url: String): List<Prog> = try {
+        val o = JSONObject(Net.text(url))
         val arr = o.optJSONArray("epg_listings") ?: JSONArray()
         val dec = { s: String ->
             try { String(Base64.decode(s, Base64.DEFAULT), Charsets.UTF_8) } catch (e: Exception) { s }

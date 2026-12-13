@@ -10,6 +10,9 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -49,6 +52,7 @@ class MainActivity : AppCompatActivity() {
         const val ALL = "Tout"
         const val FAV = "★ Favoris"
         const val RECENT = "🕘 Récents"
+        const val CONT = "▶ Continuer"
         const val SEARCH = 3
         const val DEFAULT_URL = "https://iptv-org.github.io/iptv/countries/fr.m3u"
         val ADULT = Regex("adult|xxx|\\+18|18\\+|porn", RegexOption.IGNORE_CASE)
@@ -468,6 +472,7 @@ class MainActivity : AppCompatActivity() {
                     show("home", false)
                     stack.clear()
                     if (!prefs.getBoolean("countriesAsked", false) && countriesAll().size >= 5) countriesMenu(first = true)
+                    else if (intent?.getStringExtra("solea_url") == null) checkUpdate(false)
                     if (prefs.getBoolean("autostart", false)) {
                         lastLive()?.let { play(it); goFull() }
                     }
@@ -515,7 +520,11 @@ class MainActivity : AppCompatActivity() {
         val r = screens["home"]!!
         r.findViewById<View>(R.id.t_live).setOnClickListener { openBrowse(LIVE) }
         r.findViewById<View>(R.id.t_movies).setOnClickListener {
-            if (catList[MOVIE].isNullOrEmpty()) toast("Pas de films dans cette playlist") else openBrowse(MOVIE)
+            when {
+                inProgress().isNotEmpty() -> openBrowse(MOVIE, CONT)
+                catList[MOVIE].isNullOrEmpty() -> toast("Pas de films dans cette playlist")
+                else -> openBrowse(MOVIE)
+            }
         }
         r.findViewById<View>(R.id.t_series).setOnClickListener {
             if (catList[SERIES].isNullOrEmpty()) toast("Pas de séries dans cette playlist") else openBrowse(SERIES)
@@ -639,6 +648,10 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Films et épisodes commencés mais pas finis, du plus récent au plus ancien. */
+    private fun inProgress(): List<Item> =
+        recentItems.filter { it.kind == MOVIE && !it.id.startsWith("replay") && progressOf(it.url) in 0.02f..0.95f }
+
     private fun catId(kind: Int, name: String) = catList[kind]?.firstOrNull { it.name == name }?.id
 
     /** Contenu d'une catégorie : immédiat en M3U, chargé à la demande (puis gardé en cache) en Xtream. */
@@ -647,6 +660,7 @@ class MainActivity : AppCompatActivity() {
             kind == SEARCH -> cb(searchResults)
             cat == FAV -> cb(favItems.values.filter { it.kind == kind })
             cat == RECENT -> cb(recentItems.filter { it.kind == kind })
+            cat == CONT -> cb(inProgress())
             xt == null -> cb(if (cat == ALL) mList(kind) else mList(kind).filter { it.group == cat })
             else -> {
                 val id = catId(kind, cat) ?: return cb(emptyList())
@@ -684,7 +698,7 @@ class MainActivity : AppCompatActivity() {
             kind == SEARCH -> listOf("🔍 « $query »")
             xt == null -> listOf(ALL, FAV, RECENT) + real
             else -> listOf(FAV, RECENT) + real
-        }
+        }.let { l -> if (kind == MOVIE && inProgress().isNotEmpty()) listOf(CONT) + l else l }
         val start = when {
             kind == SEARCH -> cats[0]
             cat != null -> cat
@@ -709,7 +723,7 @@ class MainActivity : AppCompatActivity() {
         itemsFor(m, c) { list ->
             if (curCat != c || mode != m) return@itemsFor
             shown = list.filter(::visible).let { l ->
-                if (prefs.getString("sort", "num") == "name" && c != RECENT) l.sortedBy { it.name.lowercase() } else l
+                if (prefs.getString("sort", "num") == "name" && c != RECENT && c != CONT) l.sortedBy { it.name.lowercase() } else l
             }
             trace("list mode=$m cat=$c n=${shown.size} first=${shown.firstOrNull()?.name}")
             listView.adapter = if (m == LIVE) ChannelAdapter() else PosterAdapter()
@@ -734,7 +748,7 @@ class MainActivity : AppCompatActivity() {
         val x = xt ?: return
         if (c.kind != LIVE || !epgAsked.add(c.id)) return
         thread {
-            val l = x.shortEpg(c.id)
+            val l = if (c.archive > 0) x.fullEpg(c.id) else x.shortEpg(c.id)
             runOnUiThread {
                 epgShort[c.id] = l
                 if (epgShown == c && screen == "browse") showEpg(c)
@@ -977,8 +991,100 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun goFull() {
+        val c = current
+        val ext = prefs.getString("player", "internal") ?: "internal"
+        if (c != null && ext != "internal") {
+            val pkg = if (ext == "vlc") "org.videolan.vlc" else "com.mxtech.videoplayer.ad"
+            try {
+                val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(c.url), "video/*").setPackage(pkg)
+                    .putExtra("title", c.name)
+                player.stop()
+                startActivity(i)
+                trace("external=$ext")
+                return
+            } catch (e: Exception) {
+                toast((if (ext == "vlc") "VLC" else "MX Player") + " n'est pas installé : lecture dans Soléa")
+            }
+        }
         show("player")
         showOsd()
+    }
+
+    private fun playerLabel(): String = when (prefs.getString("player", "internal")) {
+        "vlc" -> "VLC"
+        "mx" -> "MX Player"
+        else -> "Soléa (intégré)"
+    }
+
+    // ======================= Mises à jour depuis l'app =======================
+
+    private val RELEASES = "https://api.github.com/repos/king20-rgb/solea/releases/latest"
+
+    private fun myVersion(): Int = try {
+        androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0)).toInt()
+    } catch (e: Exception) {
+        0
+    }
+
+    /** Vérifie s'il existe une version plus récente sur GitHub (au plus deux fois par jour, ou à la demande). */
+    private fun checkUpdate(manual: Boolean) {
+        val last = prefs.getLong("lastUpdateCheck", 0)
+        if (!manual && System.currentTimeMillis() - last < 12 * 3_600_000L) return
+        prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
+        if (manual) showStatus("Recherche d'une mise à jour…", 0)
+        thread {
+            try {
+                val o = JSONObject(Net.text(RELEASES))
+                val latest = o.optString("tag_name").substringAfter("build-").toIntOrNull() ?: 0
+                val assets = o.optJSONArray("assets")
+                val url = (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }
+                    .firstOrNull { it.optString("name").endsWith(".apk") }?.optString("browser_download_url")
+                val mine = myVersion()
+                runOnUiThread {
+                    status.visibility = View.GONE
+                    trace("update latest=$latest mine=$mine")
+                    if (latest > mine && url != null) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Nouvelle version de Soléa")
+                            .setMessage("La version 1.0.$latest est disponible (tu as la 1.0.$mine).\nTes playlists et favoris sont conservés.")
+                            .setPositiveButton("Installer") { _, _ -> installUpdate(url) }
+                            .setNegativeButton("Plus tard", null)
+                            .show()
+                    } else if (manual) {
+                        toast("Tu as déjà la dernière version (1.0.$mine)")
+                    }
+                }
+            } catch (e: Exception) {
+                if (manual) runOnUiThread { showStatus("Impossible de vérifier les mises à jour pour l'instant.") }
+            }
+        }
+    }
+
+    private fun installUpdate(url: String) {
+        showStatus("Téléchargement de la mise à jour…", 0)
+        thread {
+            try {
+                val base = if (Build.VERSION.SDK_INT >= 24) cacheDir else (externalCacheDir ?: cacheDir)
+                val dir = java.io.File(base, "maj").apply { mkdirs() }
+                val f = java.io.File(dir, "Solea.apk")
+                Net.open(url).use { inp -> f.outputStream().use { out -> inp.copyTo(out) } }
+                runOnUiThread {
+                    status.visibility = View.GONE
+                    val uri = if (Build.VERSION.SDK_INT >= 24)
+                        androidx.core.content.FileProvider.getUriForFile(this, "com.ethan.iptv.files", f)
+                    else Uri.fromFile(f)
+                    val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try {
+                        startActivity(i)
+                    } catch (e: Exception) {
+                        showStatus("Installation impossible : autorise Soléa à installer des applications dans les réglages de la box.")
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { showStatus("Échec du téléchargement de la mise à jour.") }
+            }
+        }
     }
 
     private fun showOsd() {
@@ -1223,6 +1329,11 @@ class MainActivity : AppCompatActivity() {
                     }
                 },
                 Row(R.drawable.ic_refresh, "Actualiser la playlist", "Recharger chaînes, films, séries et guide") { use(active) },
+                Row(R.drawable.ic_play, "Lecteur vidéo", playerLabel()) {
+                    val next = when (prefs.getString("player", "internal")) { "internal" -> "vlc"; "vlc" -> "mx"; else -> "internal" }
+                    prefs.edit().putString("player", next).apply(); refreshGrid()
+                },
+                Row(R.drawable.ic_download, "Mises à jour", "Version ${appVersion()} · vérifier maintenant") { checkUpdate(true) },
                 Row(R.drawable.ic_info, "À propos", "Soléa ${appVersion()}") {
                     AlertDialog.Builder(this).setTitle("Soléa ${appVersion()}")
                         .setMessage("Lecteur IPTV fait pour Ethan.\nLit les comptes Xtream Codes et les playlists M3U.\nAucun contenu n'est fourni par l'application.")
@@ -1283,7 +1394,7 @@ class MainActivity : AppCompatActivity() {
 
     // ======================= Guide TV en grille =======================
 
-    private val EPG_SPAN = 3 * 3_600_000L
+    private var epgSpan = 3 * 3_600_000L
 
     /** Guide des chaînes de la catégorie en cours (ou de la première), sur 3 heures. */
     private fun epgScreen() {
@@ -1291,20 +1402,23 @@ class MainActivity : AppCompatActivity() {
             else catList[LIVE].orEmpty().map { it.name }.firstOrNull { countryOk(it) && it !in locked } ?: return toast("Aucune chaîne")
         itemsFor(LIVE, cat) { list ->
             epgChannels = list.filter(::visible).take(200)
-            epgStart = System.currentTimeMillis() / 1_800_000L * 1_800_000L
+            val hasReplay = epgChannels.any { it.archive > 0 }
+            epgSpan = if (hasReplay) 4 * 3_600_000L else 3 * 3_600_000L
+            epgStart = System.currentTimeMillis() / 1_800_000L * 1_800_000L - if (hasReplay) 2 * 3_600_000L else 0L
             crumb("epg", "Guide TV")
             val r = screens["epg"]!!
             r.findViewById<TextView>(R.id.epg_cat).text = cat
             val times = r.findViewById<FrameLayout>(R.id.epg_times)
             times.removeAllViews()
             val w = epgWidth()
-            for (i in 0 until 6) {
+            val slots = (epgSpan / 1_800_000L).toInt()
+            for (i in 0 until slots) {
                 times.addView(TextView(this).apply {
                     text = hhmm.format(Date(epgStart + i * 1_800_000L))
                     setTextColor(col(R.color.mute)); textSize = 12f
                     typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.outfit)
                 }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-                    leftMargin = (w * i / 6f).toInt()
+                    leftMargin = (w.toFloat() * i / slots).toInt()
                 })
             }
             epgRows.adapter = EpgAdapter()
@@ -1312,6 +1426,16 @@ class MainActivity : AppCompatActivity() {
             trace("epg rows=${epgChannels.size}")
             show("epg")
         }
+    }
+
+    /** Replay d'un programme passé (chaînes qui le proposent). */
+    private fun playReplay(c: Item, p: Prog) {
+        val x = xt ?: return
+        val rp = Item(MOVIE, "replay${c.id}-${p.start}", "${c.name} · ${p.title} (replay)", c.logo, c.group,
+            x.replayUrl(c.id, p.start, p.stop))
+        trace("replay ${c.name} ${hhmm.format(Date(p.start))}")
+        play(rp, 0L)
+        goFull()
     }
 
     /** Largeur en pixels de la zone des programmes. */
@@ -1335,17 +1459,18 @@ class MainActivity : AppCompatActivity() {
             val box = v.findViewById<FrameLayout>(R.id.r_progs)
             box.removeAllViews()
             val w = epgWidth()
-            val end = epgStart + EPG_SPAN
+            val end = epgStart + epgSpan
             val now = System.currentTimeMillis()
             val progs = epgOf(c).filter { it.stop > epgStart && it.start < end }
                 .ifEmpty { listOf(Prog(epgStart, end, if (xt != null && c.id !in epgShort) "Chargement du programme…" else c.name, "")) }
             for (p in progs) {
-                val l = ((maxOf(p.start, epgStart) - epgStart) * w / EPG_SPAN).toInt()
-                val r = ((minOf(p.stop, end) - epgStart) * w / EPG_SPAN).toInt()
+                val l = ((maxOf(p.start, epgStart) - epgStart) * w / epgSpan).toInt()
+                val r = ((minOf(p.stop, end) - epgStart) * w / epgSpan).toInt()
                 if (r - l < dp(8f)) continue
                 val isNow = p.start <= now && now < p.stop
+                val replay = c.archive > 0 && p.stop <= now && now - p.start < c.archive * 86_400_000L && xt != null
                 val cell = TextView(this@MainActivity).apply {
-                    text = "${p.title}\n${hhmm.format(Date(p.start))} – ${hhmm.format(Date(p.stop))}"
+                    text = (if (replay) "⟲ " else "") + "${p.title}\n${hhmm.format(Date(p.start))} – ${hhmm.format(Date(p.stop))}"
                     maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                     setTextColor(col(R.color.ink)); textSize = 12f
                     typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.outfit_semibold)
@@ -1354,14 +1479,18 @@ class MainActivity : AppCompatActivity() {
                     setBackgroundResource(if (isNow) R.drawable.epg_now else R.drawable.epg_prog)
                     isFocusable = true; isClickable = true
                     setOnClickListener {
-                        if (isNow || p.start <= now) { play(c); goFull() }
-                        else toast("« ${p.title} » commence à ${hhmm.format(Date(p.start))}")
+                        when {
+                            replay -> playReplay(c, p)
+                            isNow -> { play(c); goFull() }
+                            p.stop <= now -> toast("Pas de replay pour ce programme")
+                            else -> toast("« ${p.title} » commence à ${hhmm.format(Date(p.start))}")
+                        }
                     }
                 }
                 box.addView(cell, FrameLayout.LayoutParams(r - l - dp(4f).toInt(), FrameLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = l })
             }
             if (now in epgStart until end) {
-                val x = ((now - epgStart) * w / EPG_SPAN).toInt()
+                val x = ((now - epgStart) * w / epgSpan).toInt()
                 box.addView(View(this@MainActivity).apply { setBackgroundColor(col(R.color.rose)) },
                     FrameLayout.LayoutParams(dp(2f).toInt(), FrameLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = x })
             }
@@ -1649,6 +1778,7 @@ class MainActivity : AppCompatActivity() {
             v.findViewById<TextView>(R.id.cat_count).text = when {
                 mode == SEARCH -> searchResults.size.toString()
                 c == FAV -> favItems.values.count { it.kind == mode }.toString()
+                c == CONT -> inProgress().size.toString()
                 c == RECENT || isLocked -> ""
                 xt == null && c == ALL -> mList(mode).count(::visible).toString()
                 xt == null -> mList(mode).count { it.group == c }.toString()

@@ -11,8 +11,10 @@ android {
         applicationId = "com.ethan.iptv"
         minSdk = 22          // Fire TV Stick (Fire OS 5) et la plupart des box Android
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // Numéro de compilation GitHub (= numéro de la release « build-N ») : sert à la mise à jour depuis l'app
+        val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = run
+        versionName = "1.0.$run"
     }
 
     val ks = System.getenv("SOLEA_KEYSTORE")

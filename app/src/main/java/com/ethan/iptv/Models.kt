@@ -26,7 +26,9 @@ data class Item(
     val rating: String = "",
     val year: String = "",
     var num: Int = 0,
-    val adult: Boolean = false
+    val adult: Boolean = false,
+    /** Replay disponible sur la chaîne (nombre de jours), 0 si aucun. */
+    val archive: Int = 0
 ) {
     /** Clé utilisée pour relier une chaîne au guide TV (XMLTV). */
     val key: String get() = tvgId.ifEmpty { name }.lowercase()
@@ -37,13 +39,13 @@ data class Item(
     fun toJson(): JSONObject = JSONObject()
         .put("kind", kind).put("id", id).put("name", name).put("logo", logo)
         .put("group", group).put("url", url).put("tvg", tvgId).put("rating", rating)
-        .put("year", year).put("num", num).put("adult", adult)
+        .put("year", year).put("num", num).put("adult", adult).put("archive", archive)
 
     companion object {
         fun from(o: JSONObject) = Item(
             o.optInt("kind"), o.optString("id"), o.optString("name"), o.optString("logo"),
             o.optString("group"), o.optString("url"), o.optString("tvg"), o.optString("rating"),
-            o.optString("year"), o.optInt("num"), o.optBoolean("adult")
+            o.optString("year"), o.optInt("num"), o.optBoolean("adult"), o.optInt("archive")
         )
     }
 }

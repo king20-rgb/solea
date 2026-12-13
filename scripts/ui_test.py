@@ -115,6 +115,14 @@ def dialog_ok():
     keys("KEYCODE_DPAD_RIGHT", 3, 0.3)
     key("KEYCODE_DPAD_CENTER")
 
+def go_home():
+    """Fait « retour » jusqu'à l'accueil (sans jamais quitter l'appli)."""
+    for _ in range(6):
+        scr = [l for l in logs() if "screen=" in l or "grid=" in l]
+        if scr and "screen=home" in scr[-1]:
+            return
+        key("KEYCODE_BACK", pause=1.2)
+
 def home_reset():
     """Revient sur la tuile « TV en direct » de l'accueil."""
     keys("KEYCODE_DPAD_UP", 2); keys("KEYCODE_DPAD_LEFT", 3)
@@ -252,6 +260,21 @@ expect(r"epg rows=[1-9]", m, "guide TV en grille", 20)
 shot("guide_tv_grille", 4)
 key("KEYCODE_DPAD_DOWN"); key("KEYCODE_DPAD_RIGHT")
 shot("guide_tv_navigation", 1)
+keys("KEYCODE_DPAD_LEFT", 6)                                       # programme passé (⟲ replay)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"replay ", m, "replay d'un programme passé", 8)
+expect(r"ready", m, "replay prêt à la lecture", 30)
+shot("replay", 4)
+m = mark(); key("KEYCODE_BACK")
+expect(r"screen=epg", m, "retour au guide", 10)
+m = mark(); key("KEYCODE_BACK")
+expect(r"screen=home", m, "retour accueil", 10)
+
+# ---------- continuer à regarder ----------
+home_reset(); key("KEYCODE_DPAD_RIGHT")
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"list mode=1 cat=▶ Continuer n=[1-9]", m, "« Continuer à regarder » (film commencé)", 20)
+shot("continuer_a_regarder", 2)
 m = mark(); key("KEYCODE_BACK")
 expect(r"screen=home", m, "retour accueil", 10)
 
@@ -283,6 +306,17 @@ key("KEYCODE_DPAD_RIGHT")
 m = mark(); key("KEYCODE_DPAD_CENTER")
 expect(r"screen=login", m, "écran d'ajout de playlist", 10)
 shot("ajout_playlist", 1.5)
+key("KEYCODE_BACK")
+
+# ---------- mises à jour depuis l'app ----------
+go_home(); home_reset()
+m = mark(); key("KEYCODE_MENU")
+expect(r"grid=Réglages", m, "écran Réglages", 10)
+keys("KEYCODE_DPAD_DOWN", 3); key("KEYCODE_DPAD_RIGHT")         # 14e carte : mises à jour
+shot("reglages_bas", 1)
+m = mark(); key("KEYCODE_DPAD_CENTER")
+expect(r"update latest=\d+ mine=\d+", m, "vérification des mises à jour (GitHub)", 20)
+shot("mise_a_jour", 2)
 key("KEYCODE_BACK")
 
 # ---------- bilan ----------
