@@ -501,7 +501,7 @@ class MainActivity : AppCompatActivity() {
 
         val c = lastLive()
         r.findViewById<TextView>(R.id.home_live_extra).text =
-            c?.let { "Dernière : ${it.name}" + (nowNext(it).first?.let { n -> " · ${n.title}" } ?: "") } ?: "${catList[LIVE].orEmpty().size} catégories"
+            c?.let { "Dernière : ${it.name}" + (nowNext(it).first?.let { n -> " · ${n.title}" } ?: "") } ?: "Choisis une chaîne pour commencer"
         val v = lastVod()
         r.findViewById<TextView>(R.id.home_movies_extra).text =
             if (v != null) "Reprendre : ${v.name}" else "Reprise auto là où tu t'es arrêté"
