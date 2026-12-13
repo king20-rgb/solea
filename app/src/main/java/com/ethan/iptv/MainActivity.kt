@@ -1183,7 +1183,8 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         val k = event.keyCode
-        if ((k == KeyEvent.KEYCODE_SEARCH || k == KeyEvent.KEYCODE_VOICE_ASSIST) && screen != "login" && screen != "loading") { voiceSearch(); return true }
+        if (k == KeyEvent.KEYCODE_SEARCH && screen != "login" && screen != "loading") { askSearch(); return true }
+        if (k == KeyEvent.KEYCODE_VOICE_ASSIST && screen != "login" && screen != "loading") { voiceSearch(); return true }
         val typing = currentFocus is EditText
         if (!typing && screen != "login" && screen != "loading") {
             when (k) {
