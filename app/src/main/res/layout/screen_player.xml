@@ -21,4 +21,12 @@
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
+    <LinearLayout android:id="@+id/p_side" android:layout_width="400dp" android:layout_height="match_parent" android:layout_gravity="end"
+        android:background="#F50B1220" android:orientation="vertical" android:paddingStart="22dp" android:paddingTop="20dp" android:paddingEnd="18dp" android:paddingBottom="16dp" android:visibility="gone">
+        <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Options de lecture" android:textSize="20sp" />
+        <TextView style="@style/T.Mute" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Retour pour fermer" android:textSize="12sp" />
+        <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="10dp">
+            <LinearLayout android:id="@+id/p_side_list" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
 </FrameLayout>

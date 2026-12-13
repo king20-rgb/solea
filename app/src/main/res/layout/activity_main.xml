@@ -6,6 +6,8 @@
     <include layout="@layout/screen_browse" />
     <include layout="@layout/screen_detail" />
     <include layout="@layout/screen_player" />
+    <include layout="@layout/screen_grid" />
+    <include layout="@layout/screen_epg" />
     <TextView android:id="@+id/status" style="@style/T" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="34dp" android:background="@drawable/pill" android:maxWidth="760dp" android:paddingStart="20dp" android:paddingTop="10dp" android:paddingEnd="20dp"
         android:paddingBottom="10dp" android:textSize="16sp" android:visibility="gone" />

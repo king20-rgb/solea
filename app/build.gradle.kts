@@ -29,7 +29,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Code compacté et optimisé (R8) : démarrage et défilement plus rapides sur les petites box
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Clé permanente (secrets GitHub) : les mises à jour s'installent par-dessus sans rien perdre.
             // Sans elle (compilation locale), clé de debug.
             signingConfig = if (ks != null) signingConfigs.getByName("solea") else signingConfigs.getByName("debug")

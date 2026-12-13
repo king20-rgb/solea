@@ -12,6 +12,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -67,6 +68,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var listView: RecyclerView
     private lateinit var seasonsView: RecyclerView
     private lateinit var epsView: RecyclerView
+    private lateinit var gridView: RecyclerView
+    private lateinit var epgRows: RecyclerView
+    private var epgChannels: List<Item> = emptyList()
+    private var epgStart = 0L
+
+    /** Une carte des écrans en grille (réglages, compte, playlists, contrôle parental). */
+    class Row(val icon: Int, val title: String, val sub: String = "", val on: Boolean? = null, val action: (() -> Unit)? = null)
+    private class GridState(val title: String, val intro: String, val columns: Int, val builder: () -> List<Row>)
+    private var grid: GridState? = null
+    private val gridHistory = ArrayList<GridState>()
+    private var gridRows: List<Row> = emptyList()
+    private var sleepUntil = 0L
     private val screens = LinkedHashMap<String, View>()
     private val lastFocus = HashMap<String, View>()
     private val stack = ArrayList<String>()
@@ -116,6 +129,7 @@ class MainActivity : AppCompatActivity() {
     private val hideOsd = Runnable { screens["player"]?.findViewById<View>(R.id.osd)?.visibility = View.GONE }
     private val hideStatus = Runnable { status.visibility = View.GONE }
     private val sleepRun = Runnable {
+        sleepUntil = 0L
         player.pause()
         showStatus("Minuteur de veille : lecture arrêtée. Bonne nuit !")
     }
@@ -147,7 +161,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         mapOf(
             "login" to R.id.screen_login, "loading" to R.id.screen_loading, "home" to R.id.screen_home,
-            "browse" to R.id.screen_browse, "detail" to R.id.screen_detail, "player" to R.id.screen_player
+            "browse" to R.id.screen_browse, "detail" to R.id.screen_detail, "player" to R.id.screen_player,
+            "grid" to R.id.screen_grid, "epg" to R.id.screen_epg
         ).forEach { (k, id) -> screens[k] = findViewById(id) }
         status = findViewById(R.id.status)
         fullView = findViewById(R.id.full)
@@ -156,7 +171,11 @@ class MainActivity : AppCompatActivity() {
         listView = findViewById(R.id.b_list)
         seasonsView = findViewById(R.id.d_seasons)
         epsView = findViewById(R.id.d_eps)
-        listOf(catsView, listView, seasonsView, epsView).forEach {
+        gridView = findViewById(R.id.g_list)
+        epgRows = findViewById(R.id.epg_rows)
+        epgRows.layoutManager = LinearLayoutManager(this)
+        epgRows.itemAnimator = null
+        listOf(catsView, listView, seasonsView, epsView, gridView).forEach {
             it.itemAnimator = null
             it.setHasFixedSize(true)
             it.setItemViewCacheSize(24)
@@ -271,10 +290,18 @@ class MainActivity : AppCompatActivity() {
         "browse" -> listView.getChildAt(0) ?: catsView.getChildAt(0)
         "detail" -> findViewById(R.id.d_play)
         "login" -> findViewById(R.id.lg_xt)
+        "grid" -> gridView.getChildAt(0)
+        "epg" -> epgRows.getChildAt(0)?.findViewById<android.view.ViewGroup>(R.id.r_progs)?.getChildAt(0)
         else -> null
     }
 
     private fun back() {
+        if (screen == "player" && sideOpen()) { closeSide(); return }
+        if (screen == "grid" && gridHistory.isNotEmpty()) {
+            val g = gridHistory.removeAt(gridHistory.size - 1)
+            showGrid(g, false)
+            return
+        }
         when (screen) {
             "loading" -> return
             "player" -> saveProgress()
@@ -297,8 +324,8 @@ class MainActivity : AppCompatActivity() {
     private fun setupHeaders() {
         for (s in screens.values) {
             s.findViewById<View?>(R.id.h_search)?.setOnClickListener { askSearch() }
-            s.findViewById<View?>(R.id.h_lists)?.setOnClickListener { profilesMenu() }
-            s.findViewById<View?>(R.id.h_settings)?.setOnClickListener { settingsMenu() }
+            s.findViewById<View?>(R.id.h_lists)?.setOnClickListener { playlistsScreen() }
+            s.findViewById<View?>(R.id.h_settings)?.setOnClickListener { settingsScreen() }
             listOf(R.id.h_search, R.id.h_lists, R.id.h_settings).forEach { id -> s.findViewById<View?>(id)?.let { zoom(it, 1.1f) } }
         }
     }
@@ -448,7 +475,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage("« ${p.name} » : $why.\n\nVérifie l'URL, le nom d'utilisateur et le mot de passe.")
             .setPositiveButton("Réessayer") { _, _ -> use(active) }
             .setNegativeButton("Corriger", null)
-            .apply { if (profiles.size > 1) setNeutralButton("Autre playlist") { _, _ -> profilesMenu() } }
+            .apply { if (profiles.size > 1) setNeutralButton("Autre playlist") { _, _ -> playlistsScreen() } }
             .show()
     }
 
@@ -479,10 +506,10 @@ class MainActivity : AppCompatActivity() {
         r.findViewById<View>(R.id.t_series).setOnClickListener {
             if (catList[SERIES].isNullOrEmpty()) toast("Pas de séries dans cette playlist") else openBrowse(SERIES)
         }
-        r.findViewById<View>(R.id.m_guide).setOnClickListener { openBrowse(LIVE) }
+        r.findViewById<View>(R.id.m_guide).setOnClickListener { epgScreen() }
         r.findViewById<View>(R.id.m_favs).setOnClickListener { openBrowse(LIVE, FAV) }
         r.findViewById<View>(R.id.m_search).setOnClickListener { askSearch() }
-        r.findViewById<View>(R.id.m_account).setOnClickListener { showAccount() }
+        r.findViewById<View>(R.id.m_account).setOnClickListener { accountScreen() }
         listOf(R.id.t_live, R.id.t_movies, R.id.t_series).forEach { zoom(r.findViewById(it), 1.04f) }
         listOf(R.id.m_guide, R.id.m_favs, R.id.m_search, R.id.m_account).forEach { zoom(r.findViewById(it), 1.05f) }
     }
@@ -697,6 +724,10 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 epgShort[c.id] = l
                 if (epgShown == c && screen == "browse") showEpg(c)
+                if (screen == "epg") {
+                    val i = epgChannels.indexOf(c)
+                    if (i >= 0) epgRows.adapter?.notifyItemChanged(i)
+                }
                 if (screen == "player" && current == c) updateOsd()
                 if (l.isNotEmpty() && screen == "browse") {
                     val i = shown.indexOf(c)
@@ -1014,13 +1045,13 @@ class MainActivity : AppCompatActivity() {
         if (k == KeyEvent.KEYCODE_SEARCH && screen != "login" && screen != "loading") { askSearch(); return true }
         if (k == KeyEvent.KEYCODE_MENU) {
             when (screen) {
-                "player" -> playerMenu()
-                "login", "loading" -> Unit
-                else -> settingsMenu()
+                "player" -> if (sideOpen()) closeSide() else openSide()
+                "login", "loading", "grid" -> Unit
+                else -> settingsScreen()
             }
             return true
         }
-        if (screen == "player") {
+        if (screen == "player" && !sideOpen()) {
             val vod = current?.kind != LIVE
             when (k) {
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (vod) showOsd() else zap(-1); return true }
@@ -1114,88 +1145,330 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showAccount() {
-        val p = profiles.getOrNull(active) ?: return
-        AlertDialog.Builder(this)
-            .setTitle(p.name)
-            .setMessage(accountInfo.ifEmpty { "Playlist M3U\n${p.url}" } +
-                if (xt == null) "\n\n${live.size} chaînes · ${movies.size} films · ${series.size} séries" else "")
-            .setPositiveButton("OK", null)
-            .setNeutralButton("Mes playlists") { _, _ -> profilesMenu() }
-            .show()
+    // ======================= Écrans en grille =======================
+
+    private fun showGrid(g: GridState, push: Boolean) {
+        if (screen == "grid" && push) grid?.let { gridHistory += it }
+        if (screen != "grid") gridHistory.clear()
+        grid = g
+        gridRows = g.builder()
+        crumb("grid", g.title)
+        screens["grid"]!!.findViewById<TextView>(R.id.g_intro).apply {
+            text = g.intro
+            visibility = if (g.intro.isEmpty()) View.GONE else View.VISIBLE
+        }
+        gridView.layoutManager = GridLayoutManager(this, g.columns)
+        gridView.adapter = RowAdapter()
+        lastFocus.remove("grid")
+        trace("grid=${g.title}")
+        if (screen == "grid") gridView.post { gridView.getChildAt(0)?.requestFocus() } else show("grid")
     }
 
-    private fun settingsMenu() {
+    private fun openGrid(title: String, intro: String = "", columns: Int = 3, builder: () -> List<Row>) =
+        showGrid(GridState(title, intro, columns, builder), true)
+
+    private fun refreshGrid() {
+        val g = grid ?: return
+        gridRows = g.builder()
+        gridView.adapter?.notifyDataSetChanged()
+    }
+
+    private fun sleepLabel() =
+        if (sleepUntil > System.currentTimeMillis()) "Arrêt à ${hhmm.format(Date(sleepUntil))}" else "Désactivé"
+
+    private fun settingsScreen() {
         if (profiles.isEmpty()) return
-        val resume = prefs.getBoolean("resume", true)
-        val auto = prefs.getBoolean("autostart", false)
-        val ts = prefs.getBoolean("forceTs", false)
-        val items = arrayOf(
-            "Mes playlists",
-            "Ajouter une playlist",
-            "Mon compte",
-            "Guide TV : lien XMLTV",
-            "Contrôle parental",
-            "Reprise de lecture : ${if (resume) "activée" else "désactivée"}",
-            "Chaîne au démarrage : ${if (auto) "activée" else "désactivée"}",
-            "Minuteur de veille",
-            "Format des flux Xtream : ${if (ts) "MPEG-TS" else "HLS (recommandé)"}",
-            "Actualiser la playlist",
-            "À propos",
-            "Pays affichés : ${countriesLabel()}",
-            "Tri des listes : ${if (prefs.getString("sort", "num") == "name") "de A à Z" else "ordre du fournisseur"}"
-        )
-        AlertDialog.Builder(this).setTitle("Réglages").setItems(items) { _, w ->
-            when (w) {
-                0 -> profilesMenu()
-                1 -> editProfile(null)
-                2 -> showAccount()
-                3 -> askText("Lien du guide TV (XMLTV, .xml ou .xml.gz)", profiles[active].epg, "Automatique" to "") {
-                    profiles[active] = profiles[active].copy(epg = it)
-                    use(active)
+        openGrid("Réglages") {
+            val resume = prefs.getBoolean("resume", true)
+            val auto = prefs.getBoolean("autostart", false)
+            val ts = prefs.getBoolean("forceTs", false)
+            val byName = prefs.getString("sort", "num") == "name"
+            listOf(
+                Row(R.drawable.ic_list, "Mes playlists", "${profiles.size} enregistrée(s) · ${profiles[active].name}") { playlistsScreen() },
+                Row(R.drawable.ic_user, "Mon compte", if (expiry.isNotEmpty()) "Actif jusqu'au $expiry" else "Infos de la playlist") { accountScreen() },
+                Row(R.drawable.ic_globe, "Pays affichés", countriesLabel().replaceFirstChar { it.uppercase() }) { countriesMenu() },
+                Row(R.drawable.ic_sort, "Tri des listes", if (byName) "De A à Z" else "Ordre du fournisseur") {
+                    prefs.edit().putString("sort", if (byName) "num" else "name").apply(); refreshGrid()
+                },
+                Row(R.drawable.ic_guide, "Guide TV en grille", "Toutes les chaînes heure par heure") { epgScreen() },
+                Row(R.drawable.ic_lock, "Contrôle parental", "${locked.size} catégorie(s) verrouillée(s)") { parentalScreen() },
+                Row(R.drawable.ic_play, "Reprise de lecture", "Reprendre films et épisodes là où tu t'es arrêté", resume) {
+                    prefs.edit().putBoolean("resume", !resume).apply(); refreshGrid()
+                },
+                Row(R.drawable.ic_live, "Chaîne au démarrage", "Relancer la dernière chaîne à l'ouverture", auto) {
+                    prefs.edit().putBoolean("autostart", !auto).apply(); refreshGrid()
+                },
+                Row(R.drawable.ic_moon, "Minuteur de veille", sleepLabel()) { sleepMenu() },
+                Row(R.drawable.ic_film, "Format des flux", if (ts) "MPEG-TS" else "HLS (recommandé)") {
+                    prefs.edit().putBoolean("forceTs", !ts).apply(); use(active)
+                },
+                Row(R.drawable.ic_guide, "Lien du guide TV (XMLTV)", profiles[active].epg.ifEmpty { "Automatique" }) {
+                    askText("Lien du guide TV (XMLTV, .xml ou .xml.gz)", profiles[active].epg, "Automatique" to "") {
+                        profiles[active] = profiles[active].copy(epg = it)
+                        use(active)
+                    }
+                },
+                Row(R.drawable.ic_refresh, "Actualiser la playlist", "Recharger chaînes, films, séries et guide") { use(active) },
+                Row(R.drawable.ic_info, "À propos", "Soléa ${appVersion()}") {
+                    AlertDialog.Builder(this).setTitle("Soléa ${appVersion()}")
+                        .setMessage("Lecteur IPTV fait pour Ethan.\nLit les comptes Xtream Codes et les playlists M3U.\nAucun contenu n'est fourni par l'application.")
+                        .setPositiveButton("OK", null).show()
                 }
-                4 -> parentalSettings()
-                5 -> { prefs.edit().putBoolean("resume", !resume).apply(); toast("Reprise de lecture ${if (!resume) "activée" else "désactivée"}") }
-                6 -> { prefs.edit().putBoolean("autostart", !auto).apply(); toast("Chaîne au démarrage ${if (!auto) "activée" else "désactivée"}") }
-                7 -> sleepMenu()
-                8 -> { prefs.edit().putBoolean("forceTs", !ts).apply(); use(active) }
-                9 -> use(active)
-                10 -> AlertDialog.Builder(this).setTitle("Soléa 1.0")
-                    .setMessage("Lecteur IPTV fait pour Ethan.\nLit les comptes Xtream Codes et les playlists M3U.\nAucun contenu n'est fourni par l'application.")
-                    .setPositiveButton("OK", null).show()
-                11 -> countriesMenu()
-                12 -> {
-                    val byName = prefs.getString("sort", "num") != "name"
-                    prefs.edit().putString("sort", if (byName) "name" else "num").apply()
-                    toast(if (byName) "Listes triées de A à Z" else "Listes dans l'ordre du fournisseur")
+            )
+        }
+    }
+
+    private fun appVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (e: Exception) {
+        ""
+    }
+
+    private fun playlistsScreen() {
+        if (screen == "loading" || profiles.isEmpty()) return
+        openGrid("Mes playlists") {
+            profiles.mapIndexed { i, p ->
+                Row(R.drawable.ic_list, p.name,
+                    (if (p.xtream) "Xtream Codes" else "Lien M3U") + if (i == active) " · utilisée en ce moment" else " · appuie pour l'utiliser ou la modifier",
+                    if (i == active) true else null) { profileActions(i) }
+            } + Row(R.drawable.ic_plus, "Ajouter une playlist", "Compte Xtream Codes ou lien M3U") { editProfile(null) }
+        }
+    }
+
+    private fun accountScreen() {
+        val p = profiles.getOrNull(active) ?: return
+        openGrid("Mon compte", p.name) {
+            val info = accountInfo.lines().filter { it.contains(" : ") }.map { l ->
+                Row(R.drawable.ic_info, l.substringBefore(" : "), l.substringAfter(" : "))
+            }.ifEmpty { listOf(Row(R.drawable.ic_info, "Playlist M3U", p.url)) }
+            val counts = if (xt == null) listOf(Row(R.drawable.ic_live, "Contenu", "${live.size} chaînes · ${movies.size} films · ${series.size} séries")) else emptyList()
+            info + counts + listOf(
+                Row(R.drawable.ic_refresh, "Actualiser", "Recharger le compte") { use(active) },
+                Row(R.drawable.ic_list, "Changer de playlist", "${profiles.size} enregistrée(s)") { playlistsScreen() },
+                Row(R.drawable.ic_logout, "Modifier les identifiants", "URL, utilisateur, mot de passe") { editProfile(active) }
+            )
+        }
+    }
+
+    private fun parentalScreen() = requirePin {
+        openGrid("Contrôle parental", "Les catégories verrouillées demandent ton code avant de s'ouvrir. Appuie sur une catégorie pour la verrouiller ou la déverrouiller.") {
+            val names = catList.values.flatten().map { it.name }.distinct().filter { countryOk(it) || it in locked }
+            listOf(Row(R.drawable.ic_lock, "Changer le code", "Choisir un nouveau code à 4 chiffres") {
+                prefs.edit().remove("pin").apply()
+                requirePin { toast("Nouveau code enregistré") }
+            }) + names.map { n ->
+                Row(if (n in locked) R.drawable.ic_lock else R.drawable.ic_live, n, if (n in locked) "Verrouillée" else "Accessible", n in locked) {
+                    if (!locked.remove(n)) locked += n
+                    prefs.edit().putStringSet("locked", HashSet(locked)).apply()
+                    unlocked = false
+                    refreshGrid()
                 }
             }
-        }.show()
+        }
+    }
+
+    // ======================= Guide TV en grille =======================
+
+    private val EPG_SPAN = 3 * 3_600_000L
+
+    /** Guide des chaînes de la catégorie en cours (ou de la première), sur 3 heures. */
+    private fun epgScreen() {
+        val cat = if (mode == LIVE && curCat !in listOf(FAV, RECENT) && shown.isNotEmpty()) curCat
+            else catList[LIVE].orEmpty().map { it.name }.firstOrNull { countryOk(it) && it !in locked } ?: return toast("Aucune chaîne")
+        itemsFor(LIVE, cat) { list ->
+            epgChannels = list.filter(::visible).take(200)
+            epgStart = System.currentTimeMillis() / 1_800_000L * 1_800_000L
+            crumb("epg", "Guide TV")
+            val r = screens["epg"]!!
+            r.findViewById<TextView>(R.id.epg_cat).text = cat
+            val times = r.findViewById<FrameLayout>(R.id.epg_times)
+            times.removeAllViews()
+            val w = epgWidth()
+            for (i in 0 until 6) {
+                times.addView(TextView(this).apply {
+                    text = hhmm.format(Date(epgStart + i * 1_800_000L))
+                    setTextColor(col(R.color.mute)); textSize = 12f
+                    typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.outfit)
+                }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                    leftMargin = (w * i / 6f).toInt()
+                })
+            }
+            epgRows.adapter = EpgAdapter()
+            lastFocus.remove("epg")
+            trace("epg rows=${epgChannels.size}")
+            show("epg")
+        }
+    }
+
+    /** Largeur en pixels de la zone des programmes. */
+    private fun epgWidth(): Int = resources.displayMetrics.widthPixels - dp(80f + 200f).toInt()
+
+    inner class EpgAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        init { setHasStableIds(true) }
+        override fun getItemId(position: Int) = epgChannels[position].favKey.hashCode().toLong()
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = VH(inflate(parent, R.layout.item_epg_row))
+        override fun getItemCount() = epgChannels.size
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
+            val c = epgChannels[position]
+            val v = h.itemView
+            v.findViewById<TextView>(R.id.r_name).text = c.name
+            val init = v.findViewById<TextView>(R.id.r_init)
+            init.text = initials(c.name); init.background = fallback(c.name); init.visibility = View.VISIBLE
+            v.findViewById<ImageView>(R.id.r_logo).load(c.logo.ifEmpty { null }) {
+                listener(onSuccess = { _, _ -> init.visibility = View.INVISIBLE })
+            }
+            fetchEpg(c)
+            val box = v.findViewById<FrameLayout>(R.id.r_progs)
+            box.removeAllViews()
+            val w = epgWidth()
+            val end = epgStart + EPG_SPAN
+            val now = System.currentTimeMillis()
+            val progs = epgOf(c).filter { it.stop > epgStart && it.start < end }
+                .ifEmpty { listOf(Prog(epgStart, end, if (xt != null && c.id !in epgShort) "Chargement du programme…" else c.name, "")) }
+            for (p in progs) {
+                val l = ((maxOf(p.start, epgStart) - epgStart) * w / EPG_SPAN).toInt()
+                val r = ((minOf(p.stop, end) - epgStart) * w / EPG_SPAN).toInt()
+                if (r - l < dp(8f)) continue
+                val isNow = p.start <= now && now < p.stop
+                val cell = TextView(this@MainActivity).apply {
+                    text = "${p.title}\n${hhmm.format(Date(p.start))} – ${hhmm.format(Date(p.stop))}"
+                    maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(col(R.color.ink)); textSize = 12f
+                    typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.outfit_semibold)
+                    setPadding(dp(10f).toInt(), 0, dp(6f).toInt(), 0)
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setBackgroundResource(if (isNow) R.drawable.epg_now else R.drawable.epg_prog)
+                    isFocusable = true; isClickable = true
+                    setOnClickListener {
+                        if (isNow || p.start <= now) { play(c); goFull() }
+                        else toast("« ${p.title} » commence à ${hhmm.format(Date(p.start))}")
+                    }
+                }
+                box.addView(cell, FrameLayout.LayoutParams(r - l - dp(4f).toInt(), FrameLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = l })
+            }
+            if (now in epgStart until end) {
+                val x = ((now - epgStart) * w / EPG_SPAN).toInt()
+                box.addView(View(this@MainActivity).apply { setBackgroundColor(col(R.color.rose)) },
+                    FrameLayout.LayoutParams(dp(2f).toInt(), FrameLayout.LayoutParams.MATCH_PARENT).apply { leftMargin = x })
+            }
+        }
+    }
+
+    // ======================= Panneau d'options de lecture =======================
+
+    private fun sideOpen() = screens["player"]!!.findViewById<View>(R.id.p_side).visibility == View.VISIBLE
+
+    private fun closeSide() {
+        screens["player"]!!.findViewById<View>(R.id.p_side).visibility = View.GONE
+        trace("side=closed")
+    }
+
+    private fun openSide(focusKey: String? = null) {
+        val c = current ?: return
+        val side = screens["player"]!!.findViewById<View>(R.id.p_side)
+        val list = screens["player"]!!.findViewById<android.widget.LinearLayout>(R.id.p_side_list)
+        list.removeAllViews()
+        var toFocus: View? = null
+        var first: View? = null
+
+        fun section(title: String, chips: List<Triple<String, Boolean, () -> Unit>>) {
+            if (chips.isEmpty()) return
+            list.addView(TextView(this).apply {
+                text = title
+                setTextColor(col(R.color.mute)); textSize = 13f
+                typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.outfit)
+                setPadding(0, dp(14f).toInt(), 0, dp(6f).toInt())
+            })
+            val row = android.widget.LinearLayout(this)
+            val scroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+            chips.forEach { (label, selected, act) ->
+                val chip = layoutInflater.inflate(R.layout.item_season, row, false) as TextView
+                chip.text = label
+                chip.isSelected = selected
+                chip.setTextColor(if (selected) col(R.color.bg) else col(R.color.ink))
+                chip.setOnFocusChangeListener { _, f ->
+                    chip.setTextColor(if (f) col(R.color.onsun) else if (selected) col(R.color.bg) else col(R.color.ink))
+                }
+                chip.setOnClickListener { act(); openSide("$title|$label") }
+                row.addView(chip)
+                if (first == null) first = chip
+                if (focusKey == "$title|$label" || (focusKey == null && selected && toFocus == null)) toFocus = chip
+            }
+            list.addView(scroll)
+        }
+
+        val groups = player.currentTracks.groups
+        fun tracks(type: Int): List<Triple<String, Boolean, () -> Unit>> {
+            val out = ArrayList<Triple<String, Boolean, () -> Unit>>()
+            for (g in groups) {
+                if (g.type != type) continue
+                for (i in 0 until g.length) {
+                    if (!g.isTrackSupported(i)) continue
+                    val f = g.getTrackFormat(i)
+                    val lang = f.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage }
+                    val label = if (type == C.TRACK_TYPE_VIDEO) (if (f.height > 0) "${f.height}p" else "Piste ${i + 1}")
+                        else f.label ?: lang?.replaceFirstChar { it.uppercase() } ?: "Piste ${i + 1}"
+                    val grp = g.mediaTrackGroup
+                    out += Triple(label, g.isTrackSelected(i)) {
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(type, false)
+                            .setOverrideForType(TrackSelectionOverride(grp, i)).build()
+                    }
+                }
+            }
+            return out
+        }
+        val params = player.trackSelectionParameters
+        section("Langue audio", tracks(C.TRACK_TYPE_AUDIO))
+        val subs = tracks(C.TRACK_TYPE_TEXT)
+        section("Sous-titres", listOf(Triple("Désactivés", subs.none { it.second }, {
+            player.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        })) + subs)
+        val vids = tracks(C.TRACK_TYPE_VIDEO)
+        val auto = params.overrides.values.none { it.type == C.TRACK_TYPE_VIDEO }
+        if (vids.size > 1) section("Qualité vidéo", listOf(Triple("Auto", auto, {
+            player.trackSelectionParameters = params.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
+        })) + vids.map { Triple(it.first, !auto && it.second, it.third) })
+        val zoom = fullView.resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        section("Format d'image", listOf(
+            Triple("Original", !zoom, { fullView.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT }),
+            Triple("Plein écran", zoom, { fullView.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM })
+        ))
+        val mins = listOf(0, 15, 30, 60, 90, 120)
+        val left = if (sleepUntil > System.currentTimeMillis()) ((sleepUntil - System.currentTimeMillis()) / 60_000 + 1).toInt() else 0
+        section("Minuteur de veille", mins.map { m ->
+            Triple(if (m == 0) "Désactivé" else if (m < 60) "$m min" else "${m / 60} h${if (m % 60 > 0) " 30" else ""}",
+                if (m == 0) left == 0 else left in (m - 14)..m && left > 0, { setSleep(m) })
+        })
+        section("Favoris", listOf(Triple(if (c.favKey in favs) "★ Dans mes favoris" else "☆ Ajouter aux favoris", c.favKey in favs, { toggleFav(c) })))
+
+        side.visibility = View.VISIBLE
+        ui.removeCallbacks(hideOsd)
+        trace("side=open")
+        (toFocus ?: first)?.let { v -> v.post { v.requestFocus() } }
+    }
+
+    private fun setSleep(m: Int) {
+        ui.removeCallbacks(sleepRun)
+        if (m > 0) {
+            sleepUntil = System.currentTimeMillis() + m * 60_000L
+            ui.postDelayed(sleepRun, m * 60_000L)
+            toast("La lecture s'arrêtera à ${hhmm.format(Date(sleepUntil))}")
+        } else {
+            sleepUntil = 0L
+            toast("Minuteur désactivé")
+        }
     }
 
     private fun sleepMenu() {
         val labels = arrayOf("Désactivé", "15 min", "30 min", "1 h", "1 h 30", "2 h")
         val mins = intArrayOf(0, 15, 30, 60, 90, 120)
         AlertDialog.Builder(this).setTitle("Minuteur de veille").setItems(labels) { _, w ->
-            ui.removeCallbacks(sleepRun)
-            if (mins[w] > 0) {
-                ui.postDelayed(sleepRun, mins[w] * 60_000L)
-                toast("La lecture s'arrêtera dans ${labels[w]}")
-            } else {
-                toast("Minuteur désactivé")
-            }
+            setSleep(mins[w])
+            if (screen == "grid") refreshGrid()
         }.show()
     }
 
-    private fun profilesMenu() {
-        if (screen == "loading") return
-        val items = profiles.mapIndexed { i, p ->
-            (if (i == active) "▶  " else "     ") + p.name + if (p.xtream) "   ·   Xtream" else "   ·   M3U"
-        } + "➕  Ajouter une playlist"
-        AlertDialog.Builder(this).setTitle("Mes playlists")
-            .setItems(items.toTypedArray()) { _, w -> if (w == profiles.size) editProfile(null) else profileActions(w) }
-            .show()
-    }
 
     private fun profileActions(i: Int) {
         AlertDialog.Builder(this).setTitle(profiles[i].name)
@@ -1214,6 +1487,7 @@ class MainActivity : AppCompatActivity() {
                             when {
                                 profiles.isEmpty() -> { stopPlayback(); current = null; stack.clear(); editProfile(null) }
                                 wasActive -> use(active)
+                                screen == "grid" -> refreshGrid()
                             }
                         }
                         .setNegativeButton("Annuler", null)
@@ -1256,91 +1530,6 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun parentalSettings() = requirePin {
-        val names = catList.values.flatten().map { it.name }.distinct().toTypedArray()
-        if (names.isEmpty()) return@requirePin
-        val checked = BooleanArray(names.size) { names[it] in locked }
-        AlertDialog.Builder(this)
-            .setTitle("Catégories verrouillées")
-            .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
-            .setPositiveButton("Enregistrer") { _, _ ->
-                names.forEachIndexed { i, n ->
-                    if (checked[i]) { locked += n; adultAllowed -= n }
-                    else { locked -= n; if (ADULT.containsMatchIn(n)) adultAllowed += n }
-                }
-                prefs.edit().putStringSet("locked", HashSet(locked))
-                    .putStringSet("adultAllowed", HashSet(adultAllowed)).apply()
-                unlocked = false
-                toast("${locked.size} catégorie(s) verrouillée(s)")
-                if (screen == "browse") openBrowse(mode)
-            }
-            .setNegativeButton("Annuler", null)
-            .show()
-    }
-
-    private fun playerMenu() {
-        val c = current ?: return
-        val items = arrayOf(
-            "Langue audio", "Sous-titres", "Qualité vidéo",
-            if (c.favKey in favs) "Retirer des favoris" else "Ajouter aux favoris",
-            "Format d'image : ${if (fullView.resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM) "plein écran" else "original"}",
-            "Minuteur de veille"
-        )
-        AlertDialog.Builder(this).setTitle(c.name).setItems(items) { _, w ->
-            when (w) {
-                0 -> chooseTrack(C.TRACK_TYPE_AUDIO, "Langue audio")
-                1 -> chooseTrack(C.TRACK_TYPE_TEXT, "Sous-titres")
-                2 -> chooseTrack(C.TRACK_TYPE_VIDEO, "Qualité vidéo")
-                3 -> toggleFav(c)
-                4 -> fullView.resizeMode =
-                    if (fullView.resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
-                        androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                5 -> sleepMenu()
-            }
-        }.show()
-    }
-
-    private fun chooseTrack(type: Int, title: String) {
-        val params = player.trackSelectionParameters
-        val opts = ArrayList<Pair<String, () -> Unit>>()
-        if (type == C.TRACK_TYPE_TEXT) opts += "Désactivés" to {
-            player.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-        }
-        if (type == C.TRACK_TYPE_VIDEO) opts += "Automatique" to {
-            player.trackSelectionParameters = params.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
-        }
-        val base = opts.size
-        for (g in player.currentTracks.groups) {
-            if (g.type != type) continue
-            for (i in 0 until g.length) {
-                if (!g.isTrackSupported(i)) continue
-                val f = g.getTrackFormat(i)
-                val lang = f.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage }
-                val label = if (type == C.TRACK_TYPE_VIDEO) {
-                    (if (f.height > 0) "${f.height}p" else "Piste ${i + 1}") +
-                        (if (f.bitrate > 0) " · ${f.bitrate / 1000} kb/s" else "")
-                } else {
-                    f.label ?: lang?.replaceFirstChar { it.uppercase() } ?: "Piste ${i + 1}"
-                }
-                val group = g.mediaTrackGroup
-                opts += label to {
-                    player.trackSelectionParameters = params.buildUpon()
-                        .setTrackTypeDisabled(type, false)
-                        .setOverrideForType(TrackSelectionOverride(group, i))
-                        .build()
-                }
-            }
-        }
-        if (opts.size == base) {
-            toast("Aucune option disponible ici")
-            return
-        }
-        AlertDialog.Builder(this).setTitle(title)
-            .setItems(opts.map { it.first }.toTypedArray()) { _, w -> opts[w].second() }
-            .show()
-    }
-
     // ======================= Petits outils d'interface =======================
 
     private fun dp(v: Float) = v * resources.displayMetrics.density
@@ -1359,7 +1548,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun zoom(v: View, scale: Float, also: ((Boolean) -> Unit)? = null) {
         v.setOnFocusChangeListener { view, f ->
-            view.animate().scaleX(if (f) scale else 1f).scaleY(if (f) scale else 1f).setDuration(130).start()
+            view.animate().scaleX(if (f) scale else 1f).scaleY(if (f) scale else 1f).setDuration(80).start()
             also?.invoke(f)
         }
     }

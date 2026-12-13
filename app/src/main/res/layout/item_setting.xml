@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_margin="6dp" android:minHeight="78dp"
+    android:background="@drawable/bg_card" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:orientation="horizontal"
+    android:paddingStart="16dp" android:paddingTop="12dp" android:paddingEnd="16dp" android:paddingBottom="12dp">
+    <ImageView android:id="@+id/s_icon" android:layout_width="28dp" android:layout_height="28dp" android:tint="@color/sea" android:contentDescription="@null" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="14dp" android:orientation="vertical">
+        <TextView android:id="@+id/s_title" style="@style/T.Bold" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:singleLine="true" android:textSize="16sp" />
+        <TextView android:id="@+id/s_sub" style="@style/T.Mute" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:ellipsize="end" android:maxLines="2" android:textSize="12sp" />
+    </LinearLayout>
+    <TextView android:id="@+id/s_switch" android:layout_width="44dp" android:layout_height="24dp" android:layout_marginStart="10dp" android:visibility="gone" />
+</LinearLayout>
