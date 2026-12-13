@@ -420,9 +420,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     epg = emptyMap()
                     unlocked = false
-                    // catégories adultes verrouillées d'office (sauf celles déverrouillées dans le contrôle parental)
-                    locked += catList.values.flatten().map { it.name }.distinct().filter { ADULT.containsMatchIn(it) && it !in adultAllowed }
-                    prefs.edit().putStringSet("locked", HashSet(locked)).apply()
+                    trace("cats live=${catList[LIVE].orEmpty().size} adult=${catList.values.flatten().any { Names.ADULT.containsMatchIn(it.name) }}")
 
                     lastFocus.clear()
                     show("home", false)
@@ -621,7 +619,7 @@ class MainActivity : AppCompatActivity() {
         itemsFor(m, c) { list ->
             if (curCat != c || mode != m) return@itemsFor
             shown = list.filter(::visible)
-            trace("list mode=$m cat=$c n=${shown.size}")
+            trace("list mode=$m cat=$c n=${shown.size} first=${shown.firstOrNull()?.name}")
             listView.adapter = if (m == LIVE) ChannelAdapter() else PosterAdapter()
             catsView.adapter?.notifyDataSetChanged()
             if (shown.isEmpty()) {

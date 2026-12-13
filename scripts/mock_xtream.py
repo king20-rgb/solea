@@ -17,7 +17,7 @@ def prepare():
          ROOT + "/hls/live.m3u8"])
 
 LIVE_CATS = ["Généralistes", "Info", "Sport", "Cinéma", "Jeunesse", "Adultes +18"]
-CHANNELS = ["Azur 1", "Horizon", "Canal Sud", "Info 24", "Le Fil", "Stade+", "Arena Sport",
+CHANNELS = ["FR| AZUR 1 ᴴᴰ", "UK: HORIZON ◉", "Canal Sud", "Info 24", "Le Fil", "Stade+", "Arena Sport",
             "Ciné Club", "Ciné Polar", "Kidzou", "Toon Park", "Nuit Rose"]
 CH_CAT = [1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6]
 VOD_CATS = ["Nouveautés", "Action", "Comédie", "Drame"]

@@ -51,11 +51,19 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
     private fun categories(kind: Int, action: String): List<Cat> {
         val out = ArrayList<Cat>()
         Net.readArray("$api&action=$action", setOf("category_id", "category_name")) {
-            val c = Cat(it["category_id"] ?: "", it["category_name"] ?: "")
+            val raw = it["category_name"] ?: ""
+            if (Names.ADULT.containsMatchIn(raw)) return@readArray     // contenu adulte : jamais affiché
+            val c = Cat(it["category_id"] ?: "", Names.category(raw))
             catNames["$kind:${c.id}"] = c.name
             out += c
         }
-        return out
+        // deux catégories peuvent avoir le même nom une fois nettoyées : on les distingue
+        val seen = HashMap<String, Int>()
+        return out.map { c ->
+            val n = (seen[c.name] ?: 0) + 1
+            seen[c.name] = n
+            if (n == 1) c else Cat(c.id, "${c.name} ($n)").also { catNames["$kind:${c.id}"] = it.name }
+        }
     }
 
     private fun year(m: Map<String, String>): String =
@@ -71,21 +79,24 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
 
     private fun toItem(kind: Int, m: Map<String, String>): Item? {
         val adult = m["is_adult"] == "1"
+        if (adult || Names.ADULT.containsMatchIn(m["name"] ?: "")) return null     // contenu adulte : jamais affiché
+        if ((kind == LIVE || kind == MOVIE) && catNames["$kind:${m["category_id"]}"] == null && m["category_id"] != null &&
+            catNames.keys.any { it.startsWith("$kind:") }) return null            // appartient à une catégorie adulte retirée
         return when (kind) {
             LIVE -> {
                 val id = m["stream_id"] ?: return null
-                Item(LIVE, id, m["name"] ?: id, m["stream_icon"] ?: "", group(LIVE, m, "Chaînes"),
+                Item(LIVE, id, Names.channel(m["name"] ?: id), m["stream_icon"] ?: "", group(LIVE, m, "Chaînes"),
                     "$base/live/$user/$pass/$id.$ext", m["epg_channel_id"] ?: "", "", "",
                     m["num"]?.toIntOrNull() ?: 0, adult)
             }
             MOVIE -> {
                 val id = m["stream_id"] ?: return null
-                Item(MOVIE, id, m["name"] ?: id, m["stream_icon"] ?: "", group(MOVIE, m, "Films"),
+                Item(MOVIE, id, Names.channel(m["name"] ?: id), m["stream_icon"] ?: "", group(MOVIE, m, "Films"),
                     "$base/movie/$user/$pass/$id.${m["container_extension"] ?: "mp4"}", "", rating(m), year(m), 0, adult)
             }
             else -> {
                 val id = m["series_id"] ?: return null
-                Item(SERIES, id, m["name"] ?: id, m["cover"] ?: "", group(SERIES, m, "Séries"), "", "",
+                Item(SERIES, id, Names.channel(m["name"] ?: id), m["cover"] ?: "", group(SERIES, m, "Séries"), "", "",
                     rating(m), year(m), 0, adult)
             }
         }

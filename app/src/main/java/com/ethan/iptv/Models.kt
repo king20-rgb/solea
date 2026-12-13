@@ -91,6 +91,64 @@ data class Profile(
     }
 }
 
+// ======================= Noms propres =======================
+
+object Names {
+    /** Catégories et contenus adultes : jamais affichés dans Soléa. */
+    val ADULT = Regex("adult|xxx|\\+18|18\\+|porn|erot|sexy|for adults", RegexOption.IGNORE_CASE)
+
+    private val PREFIX = Regex("^\\s*[\\[(]?([A-Za-z0-9+&]{1,6})[\\])]?\\s*[:|]\\s*")
+    private val SPACES = Regex("\\s{2,}")
+
+    /** Retire symboles décoratifs, exposants (ᴴᴰ ᴿᴬᵂ…) et émojis. */
+    private fun stripSymbols(s: String): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < s.length) {
+            val cp = s.codePointAt(i)
+            val t = Character.getType(cp)
+            val keep = t != Character.OTHER_SYMBOL.toInt() && t != Character.MODIFIER_LETTER.toInt() &&
+                t != Character.MODIFIER_SYMBOL.toInt() && t != Character.SURROGATE.toInt() &&
+                !(cp in 0x1D00..0x1DBF) && !(cp in 0x2070..0x209F)
+            if (keep) sb.appendCodePoint(cp) else sb.append(' ')
+            i += Character.charCount(cp)
+        }
+        return sb.toString()
+    }
+
+    /** « UK: GOLD 4K ◉ » → « Gold 4K » ; « FR| EURO SPORT ᴿᴬᵂ » → « Euro Sport ». */
+    private fun soften(s: String): String {
+        if (s.any { it.isLowerCase() }) return s
+        val small = setOf("AND", "THE", "OF", "DE", "DU", "DES", "LA", "LE", "LES", "ET", "EN", "AU", "Y", "DEL", "DI")
+        return s.split(' ').mapIndexed { i, w ->
+            when {
+                i > 0 && w in small -> w.lowercase()
+                w.length <= 3 || w.any { it.isDigit() } || w.contains('+') -> w
+                else -> w.lowercase().replaceFirstChar { it.uppercase() }
+            }
+        }.joinToString(" ")
+    }
+
+    fun channel(raw: String): String {
+        val s = stripSymbols(raw).replace(PREFIX, "")
+        val clean = SPACES.replace(soften(s.trim().trim('|', '-', ':', '•', '#', ' ')), " ").trim()
+        return clean.ifEmpty { raw.trim() }
+    }
+
+    /** Catégories : on garde le pays en tête, plus lisible : « FR| EURO SPORT ᴿᴬᵂ » → « FR · Euro Sport ». */
+    fun category(raw: String): String {
+        val s = stripSymbols(raw)
+        val m = PREFIX.find(s)
+        val body = SPACES.replace(soften(s.replace(PREFIX, "").trim().trim('|', '-', ':', '#', ' ')), " ").trim()
+        val country = m?.groupValues?.get(1)?.uppercase()
+        return when {
+            body.isEmpty() -> raw.trim()
+            country != null -> "$country · $body"
+            else -> body
+        }
+    }
+}
+
 // ======================= Playlist M3U =======================
 
 object M3u {
@@ -128,8 +186,11 @@ object M3u {
                 l.startsWith("#EXTGRP:") && pending -> group = l.removePrefix("#EXTGRP:").trim()
                 l.startsWith("#") -> Unit
                 else -> {
-                    out += if (pending) Item(kindOf(l), "", name.ifEmpty { l }, logo, group, l, id)
-                    else Item(kindOf(l), "", l.substringAfterLast('/'), "", "Autres", l)
+                    val g = Names.category(group)
+                    if (!Names.ADULT.containsMatchIn(group) && !Names.ADULT.containsMatchIn(name)) {
+                        out += if (pending) Item(kindOf(l), "", Names.channel(name.ifEmpty { l }), logo, g, l, id)
+                        else Item(kindOf(l), "", l.substringAfterLast('/'), "", "Autres", l)
+                    }
                     pending = false
                 }
             }
