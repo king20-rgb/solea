@@ -19,7 +19,21 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Clé de signature permanente
+        env:
+          KS: ${{ secrets.SOLEA_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/solea.jks"
+            echo "SOLEA_KEYSTORE=$RUNNER_TEMP/solea.jks" >> "$GITHUB_ENV"
+            echo "Clé permanente utilisée"
+          else
+            echo "::warning::Pas de clé permanente (secrets SOLEA_KEYSTORE_B64 / SOLEA_KEY_PASSWORD) : signature de debug"
+          fi
+
       - name: Compiler l'APK
+        env:
+          SOLEA_KEY_PASSWORD: ${{ secrets.SOLEA_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon

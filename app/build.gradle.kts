@@ -15,11 +15,24 @@ android {
         versionName = "1.0"
     }
 
+    val ks = System.getenv("SOLEA_KEYSTORE")
+    signingConfigs {
+        if (ks != null) {
+            create("solea") {
+                storeFile = file(ks)
+                storePassword = System.getenv("SOLEA_KEY_PASSWORD")
+                keyAlias = "solea"
+                keyPassword = System.getenv("SOLEA_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signé avec la clé de debug : suffisant pour installer sur sa propre TV
-            signingConfig = signingConfigs.getByName("debug")
+            // Clé permanente (secrets GitHub) : les mises à jour s'installent par-dessus sans rien perdre.
+            // Sans elle (compilation locale), clé de debug.
+            signingConfig = if (ks != null) signingConfigs.getByName("solea") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {
