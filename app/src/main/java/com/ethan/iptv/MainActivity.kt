@@ -196,6 +196,7 @@ class MainActivity : AppCompatActivity() {
         // Configuration automatique (tests, installation à distance) : seulement si aucune playlist n'existe encore
         intent?.getStringExtra("solea_url")?.let { u ->
             if (profiles.isEmpty()) {
+                prefs.edit().putBoolean("countriesAsked", true).apply()
                 profiles += Profile(
                     intent.getStringExtra("solea_name") ?: "Ma TV", true,
                     intent.getStringExtra("solea_user") ?: "", intent.getStringExtra("solea_pass") ?: "", u, ""
@@ -425,6 +426,7 @@ class MainActivity : AppCompatActivity() {
                     lastFocus.clear()
                     show("home", false)
                     stack.clear()
+                    if (!prefs.getBoolean("countriesAsked", false) && countriesAll().size >= 5) countriesMenu(first = true)
                     if (prefs.getBoolean("autostart", false)) {
                         lastLive()?.let { play(it); goFull() }
                     }
@@ -549,6 +551,53 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putString(key, a.toString()).apply()
     }
 
+    /** Pays d'une catégorie nettoyée (« FR · Euro Sport » → « FR »). */
+    private fun countryOf(cat: String): String? {
+        val i = cat.indexOf(" · ")
+        return if (i in 1..9) cat.substring(0, i) else null
+    }
+
+    /** Pays présents dans le catalogue, du plus fourni au moins fourni. */
+    private fun countriesAll(): List<Pair<String, Int>> =
+        catList.values.flatten().mapNotNull { countryOf(it.name) }.groupingBy { it }.eachCount()
+            .entries.sortedByDescending { it.value }.map { it.key to it.value }
+
+    private fun countryOk(cat: String): Boolean {
+        val sel = prefs.getStringSet("countries", emptySet()) ?: emptySet()
+        if (sel.isEmpty()) return true
+        val c = countryOf(cat) ?: return true
+        return c in sel
+    }
+
+    private fun countriesLabel(): String {
+        val sel = prefs.getStringSet("countries", emptySet()) ?: emptySet()
+        return if (sel.isEmpty()) "tous" else sel.sorted().joinToString(", ")
+    }
+
+    /** Choix des pays affichés (catégories des autres pays masquées). */
+    private fun countriesMenu(first: Boolean = false) {
+        val all = countriesAll()
+        if (all.isEmpty()) { toast("Ta playlist ne range pas ses catégories par pays"); return }
+        val sel = (prefs.getStringSet("countries", emptySet()) ?: emptySet()).ifEmpty { if (first) setOf("FR") else emptySet() }
+        val names = all.map { (c, n) -> "$c   ($n catégories)" }.toTypedArray()
+        val checked = BooleanArray(all.size) { all[it].first in sel }
+        AlertDialog.Builder(this)
+            .setTitle(if (first) "Quels pays veux-tu voir ?" else "Pays affichés")
+            .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Enregistrer") { _, _ ->
+                val chosen = all.indices.filter { checked[it] }.map { all[it].first }.toSet()
+                prefs.edit().putStringSet("countries", chosen).putBoolean("countriesAsked", true).apply()
+                trace("countries=${chosen.sorted()}")
+                toast(if (chosen.isEmpty()) "Tous les pays sont affichés" else "Pays affichés : ${chosen.sorted().joinToString(", ")}")
+                if (screen == "home") refreshHome()
+            }
+            .setNeutralButton("Tout afficher") { _, _ ->
+                prefs.edit().putStringSet("countries", emptySet()).putBoolean("countriesAsked", true).apply()
+                toast("Tous les pays sont affichés")
+            }
+            .show()
+    }
+
     private fun catId(kind: Int, name: String) = catList[kind]?.firstOrNull { it.name == name }?.id
 
     /** Contenu d'une catégorie : immédiat en M3U, chargé à la demande (puis gardé en cache) en Xtream. */
@@ -589,7 +638,7 @@ class MainActivity : AppCompatActivity() {
     private fun openBrowse(kind: Int, cat: String? = null) {
         mode = kind
         crumb("browse", when (kind) { LIVE -> "TV en direct"; MOVIE -> "Films"; SERIES -> "Séries"; else -> "Recherche" })
-        val real = catList[kind].orEmpty().map { it.name }
+        val real = catList[kind].orEmpty().map { it.name }.filter(::countryOk)
         cats = when {
             kind == SEARCH -> listOf("🔍 « $query »")
             xt == null -> listOf(ALL, FAV, RECENT) + real
@@ -618,7 +667,9 @@ class MainActivity : AppCompatActivity() {
         val m = mode
         itemsFor(m, c) { list ->
             if (curCat != c || mode != m) return@itemsFor
-            shown = list.filter(::visible)
+            shown = list.filter(::visible).let { l ->
+                if (prefs.getString("sort", "num") == "name" && c != RECENT) l.sortedBy { it.name.lowercase() } else l
+            }
             trace("list mode=$m cat=$c n=${shown.size} first=${shown.firstOrNull()?.name}")
             listView.adapter = if (m == LIVE) ChannelAdapter() else PosterAdapter()
             catsView.adapter?.notifyDataSetChanged()
@@ -1090,7 +1141,9 @@ class MainActivity : AppCompatActivity() {
             "Minuteur de veille",
             "Format des flux Xtream : ${if (ts) "MPEG-TS" else "HLS (recommandé)"}",
             "Actualiser la playlist",
-            "À propos"
+            "À propos",
+            "Pays affichés : ${countriesLabel()}",
+            "Tri des listes : ${if (prefs.getString("sort", "num") == "name") "de A à Z" else "ordre du fournisseur"}"
         )
         AlertDialog.Builder(this).setTitle("Réglages").setItems(items) { _, w ->
             when (w) {
@@ -1110,6 +1163,12 @@ class MainActivity : AppCompatActivity() {
                 10 -> AlertDialog.Builder(this).setTitle("Soléa 1.0")
                     .setMessage("Lecteur IPTV fait pour Ethan.\nLit les comptes Xtream Codes et les playlists M3U.\nAucun contenu n'est fourni par l'application.")
                     .setPositiveButton("OK", null).show()
+                11 -> countriesMenu()
+                12 -> {
+                    val byName = prefs.getString("sort", "num") != "name"
+                    prefs.edit().putString("sort", if (byName) "name" else "num").apply()
+                    toast(if (byName) "Listes triées de A à Z" else "Listes dans l'ordre du fournisseur")
+                }
             }
         }.show()
     }

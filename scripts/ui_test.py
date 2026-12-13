@@ -252,6 +252,11 @@ expect(r"screen=login", m, "écran d'ajout de playlist", 10)
 shot("ajout_playlist", 1.5)
 key("KEYCODE_BACK")
 
+# ---------- pays affichés et tri ----------
+key("KEYCODE_MENU"); menu_pick(11)
+shot("pays_affiches", 1.5)
+key("KEYCODE_BACK")
+
 # ---------- bilan ----------
 mem = adb("shell", "dumpsys", "meminfo", PKG)
 mm = re.search(r"TOTAL PSS:\s+(\d+)", mem) or re.search(r"TOTAL\s+(\d+)", mem)
