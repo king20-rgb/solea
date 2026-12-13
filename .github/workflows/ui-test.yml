@@ -1,0 +1,54 @@
+name: Test des écrans
+
+on:
+  workflow_run:
+    workflows: ["Build APK"]
+    types: [completed]
+  workflow_dispatch:
+
+jobs:
+  ui-test:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Activer la virtualisation (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Télécharger le dernier Solea.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download -R ${{ github.repository }} --pattern Solea.apk
+
+      - name: Lancer le faux serveur Xtream (données de démo)
+        run: |
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          python3 scripts/mock_xtream.py prepare
+          nohup python3 scripts/mock_xtream.py serve > mock.log 2>&1 &
+          sleep 2
+          curl -s "http://127.0.0.1:8000/player_api.php?username=test&password=test" | head -c 300
+
+      - name: Émulateur Android + parcours de tous les écrans
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: python3 scripts/ui_test.py
+
+      - name: Journal du faux serveur
+        if: always()
+        run: cp mock.log shots/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-ecrans
+          path: shots/
