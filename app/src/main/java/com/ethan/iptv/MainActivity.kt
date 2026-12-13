@@ -78,7 +78,13 @@ class MainActivity : AppCompatActivity() {
     private var live: List<Item> = emptyList()
     private var movies: List<Item> = emptyList()
     private var series: List<Item> = emptyList()
-    private var liveByUrl: Map<String, Item> = emptyMap()
+    private var catList: Map<Int, List<Cat>> = emptyMap()
+    private val cache = HashMap<String, List<Item>>()
+    private val epgShort = HashMap<String, List<Prog>>()
+    private val epgAsked = HashSet<String>()
+    private var epgShown: Item? = null
+    private var searchResults: List<Item> = emptyList()
+    private var loadGen = 0
     private var epg: Map<String, List<Prog>> = emptyMap()
     private var xt: Xtream? = null
     private var accountInfo = ""
@@ -87,8 +93,9 @@ class MainActivity : AppCompatActivity() {
     private var active = 0
     private var editing: Int? = null
     private var loginXtream = true
-    private val favs = HashSet<String>()
-    private val recents = ArrayList<String>()
+    private val favItems = LinkedHashMap<String, Item>()
+    private val favs: Set<String> get() = favItems.keys
+    private val recentItems = ArrayList<Item>()
     private val locked = HashSet<String>()
     private val adultAllowed = HashSet<String>()
     private var unlocked = false
@@ -157,8 +164,8 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { if (current != null) goFull() }
         }
 
-        favs += prefs.getStringSet("favs", emptySet()) ?: emptySet()
-        recents += (prefs.getString("recents", "") ?: "").split('\n').filter { it.isNotBlank() }
+        readItems("favItems").forEach { favItems[it.favKey] = it }
+        recentItems += readItems("recentItems")
         locked += prefs.getStringSet("locked", emptySet()) ?: emptySet()
         adultAllowed += prefs.getStringSet("adultAllowed", emptySet()) ?: emptySet()
 
@@ -366,33 +373,45 @@ class MainActivity : AppCompatActivity() {
         thread {
             try {
                 val x = if (p.xtream) Xtream(p.url, p.user, p.pass, prefs.getBoolean("forceTs", false)) else null
-                val pl = x?.login() ?: M3u.parse(Net.text(p.url))
+                val lg = x?.login()
+                val pl = if (x == null) M3u.parse(Net.text(p.url)) else null
                 runOnUiThread {
-                    if (pl.items.isEmpty()) {
+                    if (pl != null && pl.items.isEmpty()) {
                         loginFailed(p, "aucune chaîne trouvée dans cette playlist")
                         return@runOnUiThread
                     }
                     xt = x
-                    accountInfo = pl.info
-                    expiry = pl.expiry
-                    live = pl.items.filter { it.kind == LIVE }
-                    live.forEachIndexed { i, c -> c.num = i + 1 }
-                    movies = pl.items.filter { it.kind == MOVIE }
-                    series = pl.items.filter { it.kind == SERIES }
-                    liveByUrl = live.associateBy { it.url }
+                    cache.clear(); epgShort.clear(); epgAsked.clear()
+                    if (lg != null) {
+                        accountInfo = lg.info
+                        expiry = lg.expiry
+                        live = emptyList(); movies = emptyList(); series = emptyList()
+                        catList = mapOf(LIVE to lg.live, MOVIE to lg.vod, SERIES to lg.series)
+                    } else if (pl != null) {
+                        accountInfo = ""
+                        expiry = ""
+                        live = pl.items.filter { it.kind == LIVE }
+                        live.forEachIndexed { i, c -> c.num = i + 1 }
+                        movies = pl.items.filter { it.kind == MOVIE }
+                        series = pl.items.filter { it.kind == SERIES }
+                        catList = listOf(LIVE, MOVIE, SERIES).associateWith { k ->
+                            mList(k).map { it.group }.distinct().map { Cat(it, it) }
+                        }
+                    }
                     epg = emptyMap()
                     unlocked = false
                     // catégories adultes verrouillées d'office (sauf celles déverrouillées dans le contrôle parental)
-                    locked += pl.items.map { it.group }.distinct().filter { ADULT.containsMatchIn(it) && it !in adultAllowed }
+                    locked += catList.values.flatten().map { it.name }.distinct().filter { ADULT.containsMatchIn(it) && it !in adultAllowed }
                     prefs.edit().putStringSet("locked", HashSet(locked)).apply()
 
                     lastFocus.clear()
                     show("home", false)
                     stack.clear()
                     if (prefs.getBoolean("autostart", false)) {
-                        liveByUrl[prefs.getString("lastLive", null)]?.let { play(it); goFull() }
+                        lastLive()?.let { play(it); goFull() }
                     }
-                    val epgUrl = p.epg.ifEmpty { pl.epgUrl }
+                    // M3U : guide XMLTV complet. Xtream : guide court chaîne par chaîne (le XMLTV peut peser des centaines de Mo).
+                    val epgUrl = p.epg.ifEmpty { pl?.epgUrl ?: "" }
                     if (epgUrl.isNotEmpty() && live.isNotEmpty()) loadEpg(epgUrl)
                 }
             } catch (e: Exception) {
@@ -434,10 +453,10 @@ class MainActivity : AppCompatActivity() {
         val r = screens["home"]!!
         r.findViewById<View>(R.id.t_live).setOnClickListener { openBrowse(LIVE) }
         r.findViewById<View>(R.id.t_movies).setOnClickListener {
-            if (movies.isEmpty()) toast("Pas de films dans cette playlist") else openBrowse(MOVIE)
+            if (catList[MOVIE].isNullOrEmpty()) toast("Pas de films dans cette playlist") else openBrowse(MOVIE)
         }
         r.findViewById<View>(R.id.t_series).setOnClickListener {
-            if (series.isEmpty()) toast("Pas de séries dans cette playlist") else openBrowse(SERIES)
+            if (catList[SERIES].isNullOrEmpty()) toast("Pas de séries dans cette playlist") else openBrowse(SERIES)
         }
         r.findViewById<View>(R.id.m_guide).setOnClickListener { openBrowse(LIVE) }
         r.findViewById<View>(R.id.m_favs).setOnClickListener { openBrowse(LIVE, FAV) }
@@ -450,18 +469,26 @@ class MainActivity : AppCompatActivity() {
     private fun refreshHome() {
         val r = screens["home"]!!
         crumb("home", "")
-        r.findViewById<TextView>(R.id.home_movies_count).text = if (movies.isEmpty()) "Aucun film" else "${movies.size} films"
-        r.findViewById<TextView>(R.id.home_series_count).text = if (series.isEmpty()) "Aucune série" else "${series.size} séries"
+        fun count(k: Int, unit: String, none: String): String {
+            val cats = catList[k].orEmpty()
+            return when {
+                cats.isEmpty() -> none
+                xt == null -> "${mList(k).size} $unit"
+                else -> "${cats.size} catégories"
+            }
+        }
+        r.findViewById<TextView>(R.id.home_movies_count).text = count(MOVIE, "films", "Aucun film")
+        r.findViewById<TextView>(R.id.home_series_count).text = count(SERIES, "séries", "Aucune série")
 
-        val c = liveByUrl[prefs.getString("lastLive", null)]
+        val c = lastLive()
         r.findViewById<TextView>(R.id.home_live_extra).text =
-            c?.let { "Dernière : ${it.num}. ${it.name}" + (nowNext(it).first?.let { n -> " · ${n.title}" } ?: "") } ?: "${live.map { it.group }.distinct().size} catégories"
+            c?.let { "Dernière : ${it.name}" + (nowNext(it).first?.let { n -> " · ${n.title}" } ?: "") } ?: "${catList[LIVE].orEmpty().size} catégories"
         val v = lastVod()
         r.findViewById<TextView>(R.id.home_movies_extra).text =
             if (v != null) "Reprendre : ${v.name}" else "Reprise auto là où tu t'es arrêté"
         r.findViewById<TextView>(R.id.home_series_extra).text =
-            "${series.map { it.group }.distinct().size} catégories"
-        r.findViewById<TextView>(R.id.home_live_count).text = "${live.size} chaînes"
+            if (xt != null) "Toutes les saisons et épisodes" else "${catList[SERIES].orEmpty().size} catégories"
+        r.findViewById<TextView>(R.id.home_live_count).text = count(LIVE, "chaînes", "Aucune chaîne")
 
         val p = profiles.getOrNull(active)
         r.findViewById<TextView>(R.id.f_left).text =
@@ -478,53 +505,139 @@ class MainActivity : AppCompatActivity() {
 
     // ======================= Listes : direct, films, séries, recherche =======================
 
-    private fun source(kind: Int): List<Item> = when (kind) {
+    private fun mList(kind: Int): List<Item> = when (kind) {
         LIVE -> live
         MOVIE -> movies
-        SERIES -> series
-        else -> (live + movies + series).filter { it.name.contains(query, ignoreCase = true) }
+        else -> series
     }
 
-    private fun visible(i: Item) = unlocked || i.group !in locked
+    private fun lastLive(): Item? = try {
+        prefs.getString("lastLiveItem", null)?.let { Item.from(JSONObject(it)) }
+    } catch (e: Exception) {
+        null
+    }
 
-    private fun openBrowse(kind: Int, cat: String = ALL) {
+    private fun readItems(key: String): List<Item> = try {
+        val a = JSONArray(prefs.getString(key, "[]"))
+        (0 until a.length()).map { Item.from(a.getJSONObject(it)) }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    private fun writeItems(key: String, items: Collection<Item>) {
+        val a = JSONArray()
+        items.forEach { a.put(it.toJson()) }
+        prefs.edit().putString(key, a.toString()).apply()
+    }
+
+    private fun catId(kind: Int, name: String) = catList[kind]?.firstOrNull { it.name == name }?.id
+
+    /** Contenu d'une catégorie : immédiat en M3U, chargé à la demande (puis gardé en cache) en Xtream. */
+    private fun itemsFor(kind: Int, cat: String, cb: (List<Item>) -> Unit) {
+        when {
+            kind == SEARCH -> cb(searchResults)
+            cat == FAV -> cb(favItems.values.filter { it.kind == kind })
+            cat == RECENT -> cb(recentItems.filter { it.kind == kind })
+            xt == null -> cb(if (cat == ALL) mList(kind) else mList(kind).filter { it.group == cat })
+            else -> {
+                val id = catId(kind, cat) ?: return cb(emptyList())
+                val key = "$kind:$id"
+                cache[key]?.let { return cb(it) }
+                val x = xt!!
+                val gen = ++loadGen
+                showStatus("Chargement de « $cat »…", 0)
+                thread {
+                    val r = try { x.streams(kind, id) } catch (e: Exception) { null }
+                    runOnUiThread {
+                        if (gen != loadGen) return@runOnUiThread
+                        status.visibility = View.GONE
+                        if (r == null) {
+                            showStatus("Impossible de charger « $cat ». Réessaie dans un instant.")
+                            cb(emptyList())
+                        } else {
+                            if (cache.size > 40) cache.clear()   // garde la mémoire sous contrôle
+                            cache[key] = r
+                            cb(r)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun visible(i: Item) = unlocked || (i.group !in locked && !(i.adult && i.group !in adultAllowed))
+
+    private fun openBrowse(kind: Int, cat: String? = null) {
         mode = kind
         crumb("browse", when (kind) { LIVE -> "TV en direct"; MOVIE -> "Films"; SERIES -> "Séries"; else -> "Recherche" })
-        val src = source(kind)
-        cats = if (kind == SEARCH) listOf("🔍 « $query »") else listOf(ALL, FAV, RECENT) + src.map { it.group }.distinct()
+        val real = catList[kind].orEmpty().map { it.name }
+        cats = when {
+            kind == SEARCH -> listOf("🔍 « $query »")
+            xt == null -> listOf(ALL, FAV, RECENT) + real
+            else -> listOf(FAV, RECENT) + real
+        }
+        val start = when {
+            kind == SEARCH -> cats[0]
+            cat != null -> cat
+            xt == null -> ALL
+            else -> real.firstOrNull { it !in locked } ?: FAV
+        }
         findViewById<View>(R.id.b_preview).visibility = if (kind == LIVE) View.VISIBLE else View.GONE
         listView.layoutManager = if (kind == LIVE) LinearLayoutManager(this) else GridLayoutManager(this, 5)
+        shown = emptyList()
+        listView.adapter = if (kind == LIVE) ChannelAdapter() else PosterAdapter()
         catsView.adapter = CatAdapter()
         lastFocus.remove("browse")
-        selectCat(if (kind == SEARCH) cats[0] else cat, false)
         show("browse")
-        listView.post { (listView.getChildAt(0) ?: catsView.getChildAt(0))?.requestFocus() }
+        selectCat(start, true)
+        catsView.scrollToPosition(cats.indexOf(start).coerceAtLeast(0))
     }
 
     private fun selectCat(c: String, focusList: Boolean) {
         curCat = c
-        val src = source(mode).filter(::visible)
-        shown = when {
-            mode == SEARCH || c == ALL -> src
-            c == FAV -> src.filter { it.favKey in favs }
-            c == RECENT -> recents.mapNotNull { k -> src.firstOrNull { it.favKey == k } }
-            else -> src.filter { it.group == c }
-        }
-        listView.adapter = if (mode == LIVE) ChannelAdapter() else PosterAdapter()
         catsView.adapter?.notifyDataSetChanged()
-        if (shown.isEmpty()) {
-            showStatus(when (c) {
-                FAV -> "Pas encore de favoris : reste appuyé sur OK sur une chaîne ou un film."
-                RECENT -> "Rien de regardé récemment."
-                else -> "Rien ici."
-            })
+        val m = mode
+        itemsFor(m, c) { list ->
+            if (curCat != c || mode != m) return@itemsFor
+            shown = list.filter(::visible)
+            listView.adapter = if (m == LIVE) ChannelAdapter() else PosterAdapter()
+            catsView.adapter?.notifyDataSetChanged()
+            if (shown.isEmpty()) {
+                showStatus(when (c) {
+                    FAV -> "Pas encore de favoris : reste appuyé sur OK sur une chaîne ou un film."
+                    RECENT -> "Rien de regardé récemment."
+                    else -> "Rien ici."
+                })
+            }
+            if (m == LIVE) showEpg(current?.takeIf { shown.contains(it) } ?: shown.firstOrNull())
+            if (focusList) listView.post { (listView.getChildAt(0) ?: catsView.getChildAt(cats.indexOf(c).coerceAtLeast(0)))?.requestFocus() }
         }
-        if (mode == LIVE) showEpg(current?.takeIf { shown.contains(it) } ?: shown.firstOrNull())
-        if (focusList) listView.post { listView.getChildAt(0)?.requestFocus() }
+    }
+
+    private fun epgOf(c: Item): List<Prog> =
+        if (xt != null) epgShort[c.id].orEmpty() else epg[c.key].orEmpty()
+
+    /** Xtream : demande le guide court d'une chaîne (une seule fois). */
+    private fun fetchEpg(c: Item) {
+        val x = xt ?: return
+        if (c.kind != LIVE || !epgAsked.add(c.id)) return
+        thread {
+            val l = x.shortEpg(c.id)
+            runOnUiThread {
+                epgShort[c.id] = l
+                if (epgShown == c && screen == "browse") showEpg(c)
+                if (screen == "player" && current == c) updateOsd()
+                if (l.isNotEmpty() && screen == "browse") {
+                    val i = shown.indexOf(c)
+                    if (i >= 0) listView.adapter?.notifyItemChanged(i)
+                }
+            }
+        }
     }
 
     private fun nowNext(c: Item): Pair<Prog?, Prog?> {
-        val list = epg[c.key] ?: return null to null
+        val list = epgOf(c)
+        if (list.isEmpty()) return null to null
         val t = System.currentTimeMillis()
         val i = list.indexOfFirst { it.start <= t && t < it.stop }
         return if (i < 0) null to list.firstOrNull { it.start > t } else list[i] to list.getOrNull(i + 1)
@@ -541,7 +654,9 @@ class MainActivity : AppCompatActivity() {
             time.text = ""; title.text = ""; desc.text = ""; next.text = ""; bar.visibility = View.INVISIBLE
             return
         }
-        val list = epg[c.key].orEmpty()
+        epgShown = c
+        fetchEpg(c)
+        val list = epgOf(c)
         val now = System.currentTimeMillis()
         val cur = list.firstOrNull { it.start <= now && now < it.stop }
         if (cur != null) {
@@ -556,7 +671,7 @@ class MainActivity : AppCompatActivity() {
             time.text = "En direct  ·  ${c.group}"
             title.text = c.name
             bar.visibility = View.INVISIBLE
-            desc.text = if (epg.isEmpty()) "Le guide TV se charge ou n'est pas fourni par ta playlist." else "Pas de programme pour cette chaîne."
+            desc.text = if (xt != null && c.id !in epgShort) "Chargement du programme…" else "Pas de programme disponible pour cette chaîne."
             next.text = ""
         }
     }
@@ -701,12 +816,12 @@ class MainActivity : AppCompatActivity() {
         saveProgress()
         current = item
         retries = 0
-        recents.remove(item.favKey)
-        recents.add(0, item.favKey)
-        while (recents.size > 40) recents.removeAt(recents.size - 1)
-        val ed = prefs.edit().putString("recents", recents.joinToString("\n"))
-        if (item.kind == LIVE) ed.putString("lastLive", item.url) else ed.putString("lastVod", item.toJson().toString())
-        ed.apply()
+        recentItems.removeAll { it.favKey == item.favKey }
+        recentItems.add(0, item)
+        while (recentItems.size > 40) recentItems.removeAt(recentItems.size - 1)
+        writeItems("recentItems", recentItems)
+        prefs.edit().putString(if (item.kind == LIVE) "lastLiveItem" else "lastVod", item.toJson().toString()).apply()
+        fetchEpg(item)
 
         val mi = MediaItem.Builder().setUri(item.url)
         if (item.url.contains(".m3u8", ignoreCase = true)) mi.setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -782,7 +897,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun zap(step: Int) {
-        val list = if (mode == LIVE && current != null && shown.contains(current)) shown else live.filter(::visible)
+        val cur = current
+        val list = when {
+            cur != null && shown.contains(cur) -> shown
+            cur != null -> cache.values.firstOrNull { it.contains(cur) }?.filter(::visible) ?: live.filter(::visible)
+            else -> live.filter(::visible)
+        }
         if (list.isEmpty()) return
         val i = list.indexOf(current)
         play(list[if (i < 0) 0 else ((i + step) % list.size + list.size) % list.size])
@@ -790,8 +910,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleFav(i: Item) {
-        val added = if (i.favKey in favs) { favs.remove(i.favKey); false } else { favs.add(i.favKey); true }
-        prefs.edit().putStringSet("favs", HashSet(favs)).apply()
+        val added = if (i.favKey in favItems) { favItems.remove(i.favKey); false } else { favItems[i.favKey] = i; true }
+        writeItems("favItems", favItems.values)
         toast(if (added) "★ Ajouté aux favoris" else "Retiré des favoris")
     }
 
@@ -868,10 +988,36 @@ class MainActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton("Rechercher") { _, _ ->
                 query = input.text.toString().trim()
-                if (query.isNotEmpty()) openBrowse(SEARCH)
+                if (query.isNotEmpty()) runSearch()
             }
             .setNegativeButton("Annuler", null)
             .show()
+    }
+
+    private fun runSearch() {
+        val q = query
+        val x = xt
+        if (x == null) {
+            searchResults = (live + movies + series).filter { it.name.contains(q, ignoreCase = true) }
+            openBrowse(SEARCH)
+            return
+        }
+        // gros catalogue : on lit chaque liste en flux et on ne garde que ce qui correspond
+        val gen = ++loadGen
+        thread {
+            val out = ArrayList<Item>()
+            for ((k, label) in listOf(LIVE to "les chaînes", MOVIE to "les films", SERIES to "les séries")) {
+                if (catList[k].isNullOrEmpty()) continue
+                runOnUiThread { if (gen == loadGen) showStatus("Recherche de « $q » dans $label…", 0) }
+                try { out += x.search(k, q) } catch (e: Exception) { /* on continue avec le reste */ }
+            }
+            runOnUiThread {
+                if (gen != loadGen) return@runOnUiThread
+                status.visibility = View.GONE
+                searchResults = out
+                if (out.isEmpty()) showStatus("Aucun résultat pour « $q ».") else openBrowse(SEARCH)
+            }
+        }
     }
 
     private fun showAccount() {
@@ -879,7 +1025,7 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle(p.name)
             .setMessage(accountInfo.ifEmpty { "Playlist M3U\n${p.url}" } +
-                "\n\n${live.size} chaînes · ${movies.size} films · ${series.size} séries")
+                if (xt == null) "\n\n${live.size} chaînes · ${movies.size} films · ${series.size} séries" else "")
             .setPositiveButton("OK", null)
             .setNeutralButton("Mes playlists") { _, _ -> profilesMenu() }
             .show()
@@ -1008,7 +1154,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun parentalSettings() = requirePin {
-        val names = (live + movies + series).map { it.group }.distinct().toTypedArray()
+        val names = catList.values.flatten().map { it.name }.distinct().toTypedArray()
         if (names.isEmpty()) return@requirePin
         val checked = BooleanArray(names.size) { names[it] in locked }
         AlertDialog.Builder(this)
@@ -1140,14 +1286,13 @@ class MainActivity : AppCompatActivity() {
             val v = h.itemView
             val isLocked = c in locked && !unlocked
             v.findViewById<TextView>(R.id.cat_name).text = if (isLocked) "🔒 $c" else c
-            val src = source(mode)
             v.findViewById<TextView>(R.id.cat_count).text = when {
-                mode == SEARCH -> src.size.toString()
-                c == ALL -> src.count(::visible).toString()
-                c == FAV -> src.count { it.favKey in favs }.toString()
-                c == RECENT -> ""
-                isLocked -> ""
-                else -> src.count { it.group == c }.toString()
+                mode == SEARCH -> searchResults.size.toString()
+                c == FAV -> favItems.values.count { it.kind == mode }.toString()
+                c == RECENT || isLocked -> ""
+                xt == null && c == ALL -> mList(mode).count(::visible).toString()
+                xt == null -> mList(mode).count { it.group == c }.toString()
+                else -> cache["$mode:${catId(mode, c)}"]?.size?.toString() ?: ""
             }
             v.isSelected = c == curCat
             v.setOnClickListener {

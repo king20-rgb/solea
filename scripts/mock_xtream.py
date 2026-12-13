@@ -26,6 +26,37 @@ MOVIES = ["Mistral", "Le Dernier Port", "Sous le Soleil Noir", "La Corniche", "V
 SER_CATS = ["Policier", "Comédie"]
 SERIES = ["Port d'attache", "Brigade Sud", "La Plaine", "Massilia Club"]
 
+# ---------- gros catalogue, de la taille d'un vrai fournisseur ----------
+N_LIVE_CATS, N_LIVE = 300, 30000
+N_VOD_CATS, N_VOD = 300, 100000
+N_SER_CATS, N_SER = 150, 25000
+ALL_LIVE_CATS = LIVE_CATS + [f"Pays {i}" for i in range(N_LIVE_CATS - len(LIVE_CATS))]
+ALL_VOD_CATS = VOD_CATS + [f"Films {i}" for i in range(N_VOD_CATS - len(VOD_CATS))]
+ALL_SER_CATS = SER_CATS + [f"Séries {i}" for i in range(N_SER_CATS - len(SER_CATS))]
+LIVE = [{"num": i + 1, "name": CHANNELS[i] if i < len(CHANNELS) else f"Chaîne {i}", "stream_id": 100 + i,
+         "stream_icon": "", "epg_channel_id": f"c{i}" if i < len(CHANNELS) else "",
+         "category_id": str(CH_CAT[i] if i < len(CHANNELS) else len(LIVE_CATS) + 1 + i % (N_LIVE_CATS - len(LIVE_CATS))),
+         "is_adult": "1" if i < len(CHANNELS) and CH_CAT[i] == 6 else "0"} for i in range(N_LIVE)]
+VOD = [{"name": MOVIES[i] if i < len(MOVIES) else f"Film {i}", "stream_id": 200000 + i, "stream_icon": "",
+        "category_id": str(i % 4 + 1 if i < len(MOVIES) else 5 + i % (N_VOD_CATS - 4)), "container_extension": "mkv" if i % 2 else "mp4",
+        "rating": str(5 + i % 5) + ".5", "year": str(2000 + i % 26), "is_adult": "0"} for i in range(N_VOD)]
+SER = [{"name": SERIES[i] if i < len(SERIES) else f"Série {i}", "series_id": 300000 + i, "cover": "",
+        "category_id": str(i % 2 + 1 if i < len(SERIES) else 3 + i % (N_SER_CATS - 2)), "rating": "8.1",
+        "releaseDate": "2021-05-01"} for i in range(N_SER)]
+
+def by_cat(lst, q):
+    c = q.get("category_id", [None])[0]
+    return lst if c is None else [x for x in lst if x["category_id"] == c]
+
+def short_epg(sid):
+    import base64
+    now = int(time.time()) // 1800 * 1800
+    b = lambda t: base64.b64encode(t.encode()).decode()
+    titles = ["Le Journal", "Grand match", "Film : Les Calanques", "Météo", "Documentaire", "Top 50"]
+    return {"epg_listings": [{"title": b(titles[(sid + k) % 6]), "description": b("Programme de démonstration."),
+                              "start_timestamp": str(now + k * 1800), "stop_timestamp": str(now + (k + 1) * 1800)}
+                             for k in range(-1, 6)]}
+
 def api(q):
     a = q.get("action", [""])[0]
     if q.get("username", [""])[0] != "test" or q.get("password", [""])[0] != "test":
@@ -35,24 +66,22 @@ def api(q):
                               "max_connections": "2", "allowed_output_formats": ["m3u8", "ts"]},
                 "server_info": {"url": "10.0.2.2", "port": "8000"}}
     if a == "get_live_categories":
-        return [{"category_id": str(i + 1), "category_name": n} for i, n in enumerate(LIVE_CATS)]
+        return [{"category_id": str(i + 1), "category_name": n} for i, n in enumerate(ALL_LIVE_CATS)]
     if a == "get_live_streams":
-        return [{"num": i + 1, "name": n, "stream_id": 100 + i, "stream_icon": "", "epg_channel_id": f"c{i}",
-                 "category_id": str(CH_CAT[i])} for i, n in enumerate(CHANNELS)]
+        return by_cat(LIVE, q)
+    if a == "get_short_epg":
+        return short_epg(int(q.get("stream_id", ["0"])[0]))
     if a == "get_vod_categories":
-        return [{"category_id": str(i + 1), "category_name": n} for i, n in enumerate(VOD_CATS)]
+        return [{"category_id": str(i + 1), "category_name": n} for i, n in enumerate(ALL_VOD_CATS)]
     if a == "get_vod_streams":
-        return [{"name": n, "stream_id": 200 + i, "stream_icon": "", "category_id": str(i % 4 + 1),
-                 "container_extension": "mp4", "rating": str(6 + i % 4) + ".5", "year": str(2018 + i % 7)}
-                for i, n in enumerate(MOVIES)]
+        return by_cat(VOD, q)
     if a == "get_vod_info":
         return {"info": {"plot": "Film de démonstration : une histoire de mer et de secrets à Marseille.",
                          "duration": "01:52:00", "genre": "Drame, Aventure"}}
     if a == "get_series_categories":
-        return [{"category_id": str(i + 1), "category_name": n} for i, n in enumerate(SER_CATS)]
+        return [{"category_id": str(i + 1), "category_name": n} for i, n in enumerate(ALL_SER_CATS)]
     if a == "get_series":
-        return [{"name": n, "series_id": 300 + i, "cover": "", "category_id": str(i % 2 + 1),
-                 "rating": "8.1", "releaseDate": "2021-05-01"} for i, n in enumerate(SERIES)]
+        return by_cat(SER, q)
     if a == "get_series_info":
         eps = {str(s): [{"id": f"{s}{e:02d}", "episode_num": e, "title": f"Épisode {e}", "season": s,
                          "container_extension": "mp4", "info": {"duration": "00:42:00", "movie_image": ""}}
@@ -104,7 +133,7 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         p = u.path
         if p.endswith("player_api.php"):
-            return self.send(json.dumps(api(parse_qs(u.query))).encode(), "application/json")
+            return self.send(json.dumps(api(parse_qs(u.query)), ensure_ascii=False).encode(), "application/json; charset=utf-8")
         if p.endswith("xmltv.php"):
             return self.send(xmltv(), "application/xml")
         name = p.rsplit("/", 1)[-1]

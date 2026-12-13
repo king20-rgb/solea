@@ -11,6 +11,8 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -46,6 +48,16 @@ jobs:
       - name: Journal du faux serveur
         if: always()
         run: cp mock.log shots/ 2>/dev/null || true
+
+      - name: Publier les captures sur la branche « captures »
+        if: always()
+        run: |
+          cd shots
+          git init -q
+          git checkout -q -b captures
+          git add -A
+          git -c user.name="Soléa CI" -c user.email="ci@solea.local" commit -qm "Captures du test ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" captures
 
       - uses: actions/upload-artifact@v4
         if: always()
