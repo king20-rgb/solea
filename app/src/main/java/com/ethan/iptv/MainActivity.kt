@@ -189,6 +189,16 @@ class MainActivity : AppCompatActivity() {
             profiles.clear()
         }
         active = prefs.getInt("active", 0).coerceIn(0, (profiles.size - 1).coerceAtLeast(0))
+        // Configuration automatique (tests, installation à distance) : seulement si aucune playlist n'existe encore
+        intent?.getStringExtra("solea_url")?.let { u ->
+            if (profiles.isEmpty()) {
+                profiles += Profile(
+                    intent.getStringExtra("solea_name") ?: "Ma TV", true,
+                    intent.getStringExtra("solea_user") ?: "", intent.getStringExtra("solea_pass") ?: "", u, ""
+                )
+                active = 0
+            }
+        }
         if (profiles.isEmpty()) editProfile(null) else use(active)
     }
 

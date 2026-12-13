@@ -130,14 +130,14 @@ expect(r"screen=login", 0, "écran de connexion affiché", 20, fatal=True)
 shot("connexion", 1)
 
 # ---------- connexion (Xtream, faux serveur au catalogue géant) ----------
-key("KEYCODE_DPAD_DOWN"); write("Test Solea")
-key("KEYCODE_DPAD_DOWN"); write("test")
-key("KEYCODE_DPAD_DOWN"); write("test")
-key("KEYCODE_DPAD_DOWN"); write("http://10.0.2.2:8000")
-shot("connexion_remplie", 0.5)
+# navigation dans le formulaire à la télécommande (capture), puis connexion par configuration automatique
+keys("KEYCODE_DPAD_DOWN", 4, 0.5)
+shot("connexion_focus_bouton", 0.5)
+adb("shell", "am", "force-stop", PKG)
 m = mark()
-key("KEYCODE_DPAD_DOWN"); key("KEYCODE_DPAD_CENTER")
-shot("chargement", 0.2)
+adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity", "--es", "solea_url", "http://10.0.2.2:8000",
+    "--es", "solea_user", "test", "--es", "solea_pass", "test", "--es", "solea_name", "Test Solea")
+shot("chargement", 0.3)
 expect(r"screen=home", m, "connexion + accueil", 60, fatal=True)
 shot("accueil", 1.5)
 
