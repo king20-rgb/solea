@@ -173,6 +173,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Le même épisode dans une version plus légère (sans 4K ni HEVC) de la série, si le catalogue en propose une. */
+    private fun lighterEpisode(c: Item): Item? {
+        val x = xt ?: return null
+        val heavy = Regex("(?i)4k|uhd|hevc|h265|x265")
+        if (!heavy.containsMatchIn(c.group)) return null
+        val se = Regex("S(\\d+) E(\\d+)").find(c.name) ?: return null
+        val season = se.groupValues[1].toInt()
+        val num = se.groupValues[2].toInt()
+        val base = baseTitle(c.group)
+        val alt = mList(SERIES).firstOrNull { baseTitle(it.name) == base && !heavy.containsMatchIn(it.name) } ?: return null
+        val (_, eps) = x.seriesInfo(alt.id)
+        val ep = eps[season]?.firstOrNull { it.num == num } ?: return null
+        return epItem(alt, ep)
+    }
+
+    /** Relance la lecture sur la version plus légère, une seule fois. */
+    private fun switchToLighter(alt: Item) {
+        trace("decodeFallback ${alt.name}")
+        showStatus("Autre version…", 0)
+        play(alt)
+        decodeFallbacks = 1
+    }
+
+    /** Erreur de lecture sans solution de rechange : reconnexion automatique, puis message. */
+    private fun handlePlayError(error: PlaybackException) {
+        if (retries < 2) {               // coupure réseau : relance automatique
+            retries++
+            showStatus("Reconnexion…")
+            ui.postDelayed({ player.prepare(); player.play() }, 2000)
+        } else {
+            showStatus("« ${current?.name ?: ""} » est indisponible (${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')}).")
+        }
+    }
+
     /** Un flux qui reste en « Chargement… » sans jamais échouer : après 10 s on tente l'autre format, puis on prévient. */
     private val watchdog = Runnable {
         if (current?.kind == LIVE && player.playbackState != Player.STATE_READY) {
@@ -311,25 +345,24 @@ class MainActivity : AppCompatActivity() {
             override fun onPlayerError(error: PlaybackException) {
                 trace("playerError ${error.errorCodeName}")
                 if (tryAltFormat()) return
-                // fichier que la télé ne sait pas décoder (souvent 4K / HEVC) : on bascule toute seule sur une autre version du même film
-                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && decodeFallbacks < 1) {
-                    val c = current
-                    val alt = c?.takeIf { it.kind == MOVIE }?.let { alternativeVersion(it) }
-                    if (alt != null) {
-                        decodeFallbacks++
-                        trace("decodeFallback ${alt.name}")
-                        showStatus("Autre version…", 0)
-                        play(alt)
+                // fichier que la télé ne sait pas décoder (souvent 4K / HEVC) : on bascule toute seule sur une version plus légère
+                val c = current
+                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && decodeFallbacks < 1 && c != null && c.kind == MOVIE) {
+                    if (!c.id.startsWith("ep")) {
+                        alternativeVersion(c)?.let { switchToLighter(it); return }
+                    } else {
+                        // épisode de série : on cherche le même épisode dans une version plus légère (appel réseau, hors écran)
+                        thread {
+                            val alt = try { lighterEpisode(c) } catch (e: Exception) { null }
+                            runOnUiThread {
+                                if (current != c) return@runOnUiThread
+                                if (alt != null) switchToLighter(alt) else handlePlayError(error)
+                            }
+                        }
                         return
                     }
                 }
-                if (retries < 2) {               // coupure réseau : relance automatique
-                    retries++
-                    showStatus("Reconnexion…")
-                    ui.postDelayed({ player.prepare(); player.play() }, 2000)
-                } else {
-                    showStatus("« ${current?.name ?: ""} » est indisponible (${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')}).")
-                }
+                handlePlayError(error)
             }
             override fun onTracksChanged(tracks: Tracks) {
                 val c = current ?: return
@@ -1531,21 +1564,34 @@ class MainActivity : AppCompatActivity() {
             openBrowse(SEARCH)
             return
         }
-        // gros catalogue : on lit chaque liste en flux et on ne garde que ce qui correspond
+        // gros catalogue : chaque liste est lue en même temps, et les résultats s'affichent dès qu'ils arrivent
         val gen = ++loadGen
-        thread {
-            val out = ArrayList<Item>()
-            for ((k, label) in listOf(LIVE to "les chaînes", MOVIE to "les films", SERIES to "les séries")) {
-                if (catList[k].isNullOrEmpty()) continue
-                runOnUiThread { if (gen == loadGen) showStatus("Recherche de « $q » dans $label…", 0) }
-                try { out += x.search(k, q) } catch (e: Exception) { /* on continue avec le reste */ }
-            }
-            runOnUiThread {
-                if (gen != loadGen) return@runOnUiThread
-                status.visibility = View.GONE
-                searchResults = out
-                trace("search n=${out.size}")
-                if (out.isEmpty()) showStatus("Aucun résultat pour « $q ».") else openBrowse(SEARCH)
+        val kinds = listOf(LIVE to "les chaînes", MOVIE to "les films", SERIES to "les séries")
+            .filter { !catList[it.first].isNullOrEmpty() }
+        if (kinds.isEmpty()) { showStatus("Aucun résultat pour « $q »."); return }
+        val parts = arrayOfNulls<List<Item>>(kinds.size)   // gardé dans l'ordre chaînes, films, séries
+        var waiting = kinds.size
+        showStatus("Recherche de « $q »…", 0)
+        kinds.forEachIndexed { i, (k, label) ->
+            thread {
+                val found = try { x.search(k, q) } catch (e: Exception) { emptyList() }
+                runOnUiThread {
+                    if (gen != loadGen) return@runOnUiThread
+                    parts[i] = found
+                    waiting--
+                    val all = parts.filterNotNull().flatten()
+                    searchResults = all
+                    trace("search $label n=${found.size}")
+                    if (all.isNotEmpty()) {
+                        if (mode == SEARCH && screen == "browse") selectCat(curCat, false) else openBrowse(SEARCH)
+                    }
+                    if (waiting > 0) {
+                        showStatus("Recherche de « $q » : encore ${waiting} liste(s)…", 0)
+                    } else {
+                        status.visibility = View.GONE
+                        if (all.isEmpty()) showStatus("Aucun résultat pour « $q ».")
+                    }
+                }
             }
         }
     }
