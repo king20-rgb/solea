@@ -148,6 +148,8 @@ adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity", "--es", "solea_url", "
 shot("chargement", 0.3)
 expect(r"screen=home", m, "connexion + accueil", 60, fatal=True)
 expect(r"adult=false", 0, "aucune catégorie adulte affichée", 5)
+expect(r"rubrics=Généralistes:3,Info:2,Sport:2,Matchs & événements:1,Cinéma & séries:2,Enfants:2$", 0,
+       "classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés", 5)
 shot("accueil", 1.5)
 
 # ---------- TV en direct ----------

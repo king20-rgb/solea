@@ -16,10 +16,17 @@ def prepare():
          "-f", "hls", "-hls_time", "4", "-hls_list_size", "0", "-hls_segment_filename", ROOT + "/hls/seg%03d.ts",
          ROOT + "/hls/live.m3u8"])
 
-LIVE_CATS = ["Généralistes", "Info", "Sport", "Cinéma", "Jeunesse", "Adultes +18"]
-CHANNELS = ["FR| AZUR 1 ᴴᴰ", "UK: HORIZON ◉", "Canal Sud", "Info 24", "Le Fil", "Stade+", "Arena Sport",
-            "Ciné Club", "Ciné Polar", "Kidzou", "Toon Park", "Nuit Rose"]
-CH_CAT = [1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6]
+LIVE_CATS = ["FR| GÉNÉRAL HD/4K", "FR| SPORT HD/4K", "FR| CINÉMA HD/4K", "FR| ENFANTS HD/4K", "Adultes +18", "FR| FRANCE VIP RAW", "FR| DISNEY+ PPV"]
+CHANNELS = ["FR| AZUR 1 ᴴᴰ", "UK: HORIZON ◉", "Canal Sud", "FR: BFM TV HD", "FR: LCI 4K", "FR: BEIN SPORTS 1 HD",
+            "FR: EUROSPORT 1 4K", "FR: CANAL+ CINEMA HD", "FR: CINE+ CLASSIC HD", "FR: GULLI HD", "FR: DISNEY CHANNEL 4K", "Nuit Rose"]
+CH_CAT = [1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5]
+# pièges du fournisseur : doublon de qualité, séparateur, matchs en cours / terminés / vides
+EXTRA = [(6, "VIP: AZUR 1 ᴿᴬᵂ"), (6, "#### FRANCE VIP RAW ####"), (2, "FR: BEIN SPORTS 1 4K"),
+         (7, "Live | Bleus vs Mistral | all | 8K EXCLUSIVE | FR: DISNEY+ PPV 1"),
+         (7, "ENDED | Vieux match | all | 8K EXCLUSIVE | FR: DISNEY+ PPV 2"),
+         (7, "NO EVENT STREAMING NOW - | 8K EXCLUSIVE | FR: DISNEY+ PPV 3")]
+ALLNAMES = CHANNELS + [e[1] for e in EXTRA]
+ALLCATS = CH_CAT + [e[0] for e in EXTRA]
 VOD_CATS = ["Nouveautés", "Action", "Comédie", "Drame"]
 MOVIES = ["Mistral", "Le Dernier Port", "Sous le Soleil Noir", "La Corniche", "Vent du Large",
           "Calanque 13", "Nuit Bleue", "Les Pêcheurs", "Opération Sirocco", "Belle Mer"]
@@ -33,10 +40,10 @@ N_SER_CATS, N_SER = 150, 25000
 ALL_LIVE_CATS = LIVE_CATS + [f"{['FR', 'UK', 'US', 'DE', 'IT'][i % 5]}| PAYS {i} ᴴᴰ" for i in range(N_LIVE_CATS - len(LIVE_CATS))]
 ALL_VOD_CATS = VOD_CATS + [f"Films {i}" for i in range(N_VOD_CATS - len(VOD_CATS))]
 ALL_SER_CATS = SER_CATS + [f"Séries {i}" for i in range(N_SER_CATS - len(SER_CATS))]
-LIVE = [{"num": i + 1, "name": CHANNELS[i] if i < len(CHANNELS) else f"Chaîne {i}", "stream_id": 100 + i,
+LIVE = [{"num": i + 1, "name": ALLNAMES[i] if i < len(ALLNAMES) else f"Chaîne {i}", "stream_id": 100 + i,
          "stream_icon": "", "epg_channel_id": f"c{i}" if i < len(CHANNELS) else "",
-         "category_id": str(CH_CAT[i] if i < len(CHANNELS) else len(LIVE_CATS) + 1 + i % (N_LIVE_CATS - len(LIVE_CATS))),
-         "is_adult": "1" if i < len(CHANNELS) and CH_CAT[i] == 6 else "0",
+         "category_id": str(ALLCATS[i] if i < len(ALLNAMES) else len(LIVE_CATS) + 1 + i % (N_LIVE_CATS - len(LIVE_CATS))),
+         "is_adult": "1" if i < len(CHANNELS) and CH_CAT[i] == 5 else "0",
          "tv_archive": 1 if i < len(CHANNELS) else 0, "tv_archive_duration": 3 if i < len(CHANNELS) else 0} for i in range(N_LIVE)]
 VOD = [{"name": MOVIES[i] if i < len(MOVIES) else f"Film {i}", "stream_id": 200000 + i, "stream_icon": "",
         "category_id": str(i % 4 + 1 if i < len(MOVIES) else 5 + i % (N_VOD_CATS - 4)), "container_extension": "mkv" if i % 2 else "mp4",

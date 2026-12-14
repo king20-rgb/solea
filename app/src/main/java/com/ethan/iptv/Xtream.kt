@@ -31,6 +31,9 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
     private var ext = "m3u8"
     private var tz: java.util.TimeZone = java.util.TimeZone.getDefault()
     private val catNames = HashMap<String, String>()   // "kind:id" -> nom
+    private val rawCats = HashMap<String, String>()    // "kind:id" -> nom brut du fournisseur
+    private var rubricCache: Map<String, List<Item>>? = null
+    private val RUB = "rub:"
 
     companion object {
         fun normalize(raw: String): String {
@@ -57,6 +60,7 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
             if (Names.ADULT.containsMatchIn(raw)) return@readArray     // contenu adulte : jamais affiché
             val c = Cat(it["category_id"] ?: "", Names.category(raw))
             catNames["$kind:${c.id}"] = c.name
+            rawCats["$kind:${c.id}"] = raw
             out += c
         }
         // deux catégories peuvent avoir le même nom une fois nettoyées : on les distingue
@@ -84,6 +88,7 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
         if (adult || Names.ADULT.containsMatchIn(m["name"] ?: "")) return null     // contenu adulte : jamais affiché
         if ((kind == LIVE || kind == MOVIE) && catNames["$kind:${m["category_id"]}"] == null && m["category_id"] != null &&
             catNames.keys.any { it.startsWith("$kind:") }) return null            // appartient à une catégorie adulte retirée
+        if (kind == LIVE && Rubrics.isSep(m["name"] ?: "")) return null            // lignes « #### TITRE #### » du fournisseur
         return when (kind) {
             LIVE -> {
                 val id = m["stream_id"] ?: return null
@@ -131,7 +136,7 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
         val expiry = if (exp != null && exp > 0)
             SimpleDateFormat("dd/MM/yyyy à HH:mm", Locale.FRANCE).format(Date(exp * 1000)) else ""
         val maxC = ui.optString("max_connections", "")
-        val live = categories(LIVE, "get_live_categories")
+        val live = withRubrics(categories(LIVE, "get_live_categories"))
         val vod = try { categories(MOVIE, "get_vod_categories") } catch (e: Exception) { emptyList() }
         val ser = try { categories(SERIES, "get_series_categories") } catch (e: Exception) { emptyList() }
         val info = listOfNotNull(
@@ -145,8 +150,52 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
         return XLogin(info, expiry, live, vod, ser)
     }
 
+    /**
+     * Les catégories françaises du fournisseur (« Général HD/4K », « France VIP RAW », « PPV »…) mélangent tout :
+     * on les remplace par des rubriques propres (Généralistes, Info, Sport, Matchs & événements…).
+     */
+    private fun withRubrics(cats: List<Cat>): List<Cat> {
+        val src = cats.filter { Rubrics.isSource(rawCats["$LIVE:${it.id}"] ?: "") }
+        if (src.isEmpty()) return cats
+        val ids = src.map { it.id }
+        val at = cats.indexOf(src.first())
+        // on classe tout de suite : seules les rubriques qui contiennent des chaînes sont affichées
+        val all = try { buildRubrics(ids) } catch (e: Exception) { return cats }
+        rubricCache = all
+        val rubs = Rubrics.ORDER.filter { all[it].orEmpty().isNotEmpty() }
+            .map { Cat("$RUB$it:${ids.joinToString(",")}", "FR · $it") }
+        val rest = cats.filter { it !in src }
+        val pos = (at - cats.subList(0, at).count { it in src }).coerceIn(0, rest.size)
+        return rest.subList(0, pos) + rubs + rest.subList(pos, rest.size)
+    }
+
+    private fun buildRubrics(ids: List<String>): Map<String, List<Item>> {
+        val b = Rubrics.Builder()
+        for (id in ids) {
+            val sn = Rubrics.sourceNorm(rawCats["$LIVE:$id"] ?: "") ?: continue
+            Net.readArray("$api&action=get_live_streams&category_id=$id", FIELDS) { m ->
+                if (m["category_id"] == null || m["category_id"] == id) {
+                    toItem(LIVE, m)?.let { b.add(m["name"] ?: "", it, sn) }
+                }
+            }
+        }
+        return b.result()
+    }
+
+    /** Résumé du classement (journal de test) : « Généralistes:3,Info:2… ». */
+    fun rubricSummary(): String = rubricCache?.entries?.joinToString(",") { "${it.key}:${it.value.size}" } ?: ""
+
+    private fun rubric(catId: String): List<Item> {
+        val rub = catId.removePrefix(RUB).substringBefore(':')
+        val all = rubricCache ?: synchronized(this) {
+            rubricCache ?: buildRubrics(catId.substringAfter(':').substringAfter(':').split(',')).also { rubricCache = it }
+        }
+        return all[rub].orEmpty()
+    }
+
     /** Contenu d'une catégorie. */
     fun streams(kind: Int, catId: String): List<Item> {
+        if (catId.startsWith(RUB)) return rubric(catId)
         val out = ArrayList<Item>()
         Net.readArray("$api&action=${action(kind)}&category_id=${URLEncoder.encode(catId, "UTF-8")}", FIELDS) { m ->
             // certains serveurs ignorent category_id : on filtre aussi de notre côté

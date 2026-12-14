@@ -509,6 +509,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     epg = emptyMap()
                     unlocked = false
+                    xt?.let { trace("rubrics=${it.rubricSummary()}") }
                     trace("cats live=${catList[LIVE].orEmpty().size} adult=${catList.values.flatten().any { Names.ADULT.containsMatchIn(it.name) }}")
 
                     lastFocus.clear()
