@@ -1354,6 +1354,20 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         val k = event.keyCode
+        if (screen == "login") {
+            // écran de connexion : haut/bas et Entrée font descendre ou remonter d'un champ, dans l'ordre affiché
+            val r = screens["login"]!!
+            val chain = listOf(R.id.lg_xt, R.id.lg_m3u, R.id.lg_name, R.id.lg_user, R.id.lg_pass, R.id.lg_url, R.id.lg_go, R.id.lg_demo, R.id.lg_cancel)
+                .map { r.findViewById<View>(it) }.filter { it.isShown && it.isFocusable }
+            val cur = currentFocus
+            val i = chain.indexOfFirst { it === cur }
+            if (i >= 0) {
+                val down = k == KeyEvent.KEYCODE_DPAD_DOWN || ((k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER) && cur is EditText)
+                val up = k == KeyEvent.KEYCODE_DPAD_UP
+                if (down && i < chain.lastIndex) { chain[i + 1].requestFocus(); return true }
+                if (up && i > 0) { chain[i - 1].requestFocus(); return true }
+            }
+        }
         if (k == KeyEvent.KEYCODE_SEARCH && screen != "login" && screen != "loading") { askSearch(); return true }
         if (k == KeyEvent.KEYCODE_VOICE_ASSIST && screen != "login" && screen != "loading") { voiceSearch(); return true }
         val typing = currentFocus is EditText
