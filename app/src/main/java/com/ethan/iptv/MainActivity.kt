@@ -695,7 +695,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // carte « direct » : la chaîne en cours et les trois prochaines émissions
-        val card = r.findViewById<LinearLayout>(R.id.hero_card)
+        val card = r.findViewById<android.widget.LinearLayout>(R.id.hero_card)
         if (c == null) {
             card.visibility = View.GONE
         } else {
