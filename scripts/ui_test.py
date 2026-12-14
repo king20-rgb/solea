@@ -319,6 +319,13 @@ expect(r"update latest=\d+ mine=\d+|updateFailed", m, "vérification des mises �
 shot("mise_a_jour", 2)
 key("KEYCODE_BACK")
 
+# ---------- souris : « Soléa » ramène à l'accueil ----------
+go_home()
+m = mark(); key("KEYCODE_MENU")
+expect(r"grid=Réglages", m, "réglages ouverts", 10)
+m = mark(); adb("shell", "input", "tap", "300", "90")
+expect(r"screen=home", m, "clic sur « Soléa » : retour accueil", 8)
+
 # ---------- raccourcis clavier (ordinateur) ----------
 go_home()
 m = mark(); key("KEYCODE_S")

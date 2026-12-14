@@ -21,6 +21,7 @@
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
+    <ImageView android:id="@+id/p_back" style="@style/IconBtn" android:focusable="false" android:visibility="gone" android:layout_gravity="top|start" android:layout_margin="24dp" android:src="@drawable/ic_back" android:contentDescription="Retour" />
     <LinearLayout android:id="@+id/p_side" android:layout_width="400dp" android:layout_height="match_parent" android:layout_gravity="end"
         android:background="#F50B1220" android:orientation="vertical" android:paddingStart="22dp" android:paddingTop="20dp" android:paddingEnd="18dp" android:paddingBottom="16dp" android:visibility="gone">
         <TextView style="@style/T.Bold" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Options de lecture" android:textSize="20sp" />

@@ -130,7 +130,10 @@ class MainActivity : AppCompatActivity() {
     private var seasons: Map<Int, List<Episode>> = emptyMap()
     private var curSeason = 0
 
-    private val hideOsd = Runnable { screens["player"]?.findViewById<View>(R.id.osd)?.visibility = View.GONE }
+    private val hideOsd = Runnable {
+        screens["player"]?.findViewById<View>(R.id.osd)?.visibility = View.GONE
+        screens["player"]?.findViewById<View>(R.id.p_back)?.visibility = View.GONE
+    }
     private val hideStatus = Runnable { status.visibility = View.GONE }
     private val sleepRun = Runnable {
         sleepUntil = 0L
@@ -345,8 +348,22 @@ class MainActivity : AppCompatActivity() {
             s.findViewById<View?>(R.id.h_search)?.setOnClickListener { askSearch() }
             s.findViewById<View?>(R.id.h_lists)?.setOnClickListener { playlistsScreen() }
             s.findViewById<View?>(R.id.h_settings)?.setOnClickListener { settingsScreen() }
-            listOf(R.id.h_search, R.id.h_lists, R.id.h_settings).forEach { id -> s.findViewById<View?>(id)?.let { zoom(it, 1.1f) } }
+            s.findViewById<View?>(R.id.h_back)?.setOnClickListener { back() }
+            s.findViewById<View?>(R.id.p_back)?.let { it.setOnClickListener { back() }; zoom(it, 1.1f) }
+            s.findViewById<View?>(R.id.h_logo)?.setOnClickListener { goHome() }
+            if (s === screens["home"]) s.findViewById<View?>(R.id.h_back)?.visibility = View.GONE
+            listOf(R.id.h_back, R.id.h_search, R.id.h_lists, R.id.h_settings, R.id.h_logo).forEach { id -> s.findViewById<View?>(id)?.let { zoom(it, 1.1f) } }
         }
+    }
+
+    /** Clic sur « Soléa » : retour direct à l'accueil, depuis n'importe quel écran. */
+    private fun goHome() {
+        if (screen == "login" || screen == "loading" || profiles.isEmpty()) return
+        if (screen == "home") return
+        gridHistory.clear()
+        stack.clear()
+        saveProgress()
+        show("home", false)
     }
 
     private fun crumb(screenName: String, text: String) {
@@ -1112,6 +1129,7 @@ class MainActivity : AppCompatActivity() {
         val osd = screens["player"]!!.findViewById<View>(R.id.osd)
         updateOsd()
         osd.visibility = View.VISIBLE
+        screens["player"]!!.findViewById<View>(R.id.p_back).visibility = View.VISIBLE
         ui.removeCallbacks(hideOsd)
         ui.postDelayed(hideOsd, 5_000)
     }
