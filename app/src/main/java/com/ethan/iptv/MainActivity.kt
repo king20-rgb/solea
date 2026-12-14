@@ -674,14 +674,12 @@ class MainActivity : AppCompatActivity() {
         val h = recentItems.firstOrNull()
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val hello = if (hour in 5..17) "Bonjour" else "Bonsoir"
-        val img = r.findViewById<ImageView>(R.id.hero_img)
         val bar = r.findViewById<View>(R.id.hero_bar)
         if (h == null) {
             r.findViewById<TextView>(R.id.hero_label).text = hello
             r.findViewById<TextView>(R.id.hero_title).text = "Bienvenue sur Soléa"
             r.findViewById<TextView>(R.id.hero_sub).text = "Choisis une chaîne, un film ou une série pour commencer."
             bar.visibility = View.GONE
-            img.setImageDrawable(null)
         } else {
             r.findViewById<TextView>(R.id.hero_label).text = if (h.kind == LIVE) "$hello · tu regardais" else "Reprendre"
             r.findViewById<TextView>(R.id.hero_title).text = h.name
@@ -691,7 +689,6 @@ class MainActivity : AppCompatActivity() {
             bar.visibility = if (pr in 0.01f..0.97f) View.VISIBLE else View.GONE
             r.findViewById<View>(R.id.hero_fill).layoutParams.width = (220 * resources.displayMetrics.density * pr).toInt()
             r.findViewById<View>(R.id.hero_fill).requestLayout()
-            if (h.logo.startsWith("http")) img.load(h.logo) else img.setImageDrawable(null)
         }
 
         // carte « direct » : la chaîne en cours et les trois prochaines émissions
