@@ -140,8 +140,8 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
             SimpleDateFormat("dd/MM/yyyy à HH:mm", Locale.FRANCE).format(Date(exp * 1000)) else ""
         val maxC = ui.optString("max_connections", "")
         val live = withRubrics(categories(LIVE, "get_live_categories"))
-        val vod = try { categories(MOVIE, "get_vod_categories") } catch (e: Exception) { emptyList() }
-        val ser = try { categories(SERIES, "get_series_categories") } catch (e: Exception) { emptyList() }
+        val vod = try { categories(MOVIE, "get_vod_categories") } catch (e: Exception) { android.util.Log.e("SoleaTest", "vodCategoriesFailed $e"); emptyList() }
+        val ser = try { categories(SERIES, "get_series_categories") } catch (e: Exception) { android.util.Log.e("SoleaTest", "seriesCategoriesFailed $e"); emptyList() }
         val info = listOfNotNull(
             "Utilisateur : $user",
             "Statut : ${st.ifEmpty { "Active" }}" + if (ui.optString("is_trial") == "1") " (essai)" else "",
