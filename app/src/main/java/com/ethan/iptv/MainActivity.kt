@@ -277,6 +277,21 @@ class MainActivity : AppCompatActivity() {
                     showStatus("« ${current?.name ?: ""} » est indisponible pour le moment.")
                 }
             }
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                val c = current ?: return
+                if (c.kind == LIVE) return
+                val langs = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                    .flatMap { g -> (0 until g.length).mapNotNull { g.getTrackFormat(it).language } }.distinct()
+                val subs = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                    .flatMap { g -> (0 until g.length).mapNotNull { g.getTrackFormat(it).language } }.distinct()
+                trace("audio=$langs subs=$subs")
+                val want = mainLanguage() ?: return
+                if (langs.isNotEmpty() && langs.none { it.startsWith(want) }) {
+                    // le fichier lui-même dit ce qu'il contient : on prévient au lieu de laisser croire que c'est du français
+                    showStatus("Pas de piste ${langName(want)} dans ce fichier · audio : ${langs.joinToString { langName(it) }}" +
+                        if (subs.any { it.startsWith(want) }) " · sous-titres " + langName(want) + " activés" else "", 8_000)
+                }
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_BUFFERING) showStatus("Chargement…", 0)
                 if (state == Player.STATE_READY) { status.visibility = View.GONE; ui.removeCallbacks(watchdog); trace("ready") }
@@ -1032,7 +1047,7 @@ class MainActivity : AppCompatActivity() {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .setPreferredAudioLanguage(if (vost || item.kind == LIVE) null else mainLanguage())
-            .setPreferredTextLanguage(if (vost) "fr" else null)
+            .setPreferredTextLanguage(if (item.kind == LIVE) null else if (vost) "fr" else mainLanguage())
             .build()
         if (item.kind == LIVE) {
             player.setMediaItem(mi.build())
@@ -1052,6 +1067,12 @@ class MainActivity : AppCompatActivity() {
         return mapOf("FR" to "fr", "QC" to "fr", "BE" to "fr", "DE" to "de", "ES" to "es", "IT" to "it", "PT" to "pt", "BR" to "pt",
             "NL" to "nl", "TR" to "tr", "PL" to "pl", "RO" to "ro", "GR" to "el", "SE" to "sv", "NO" to "no", "DK" to "da",
             "FI" to "fi", "RU" to "ru", "AR" to "ar", "EN" to "en", "UK" to "en", "US" to "en", "GB" to "en", "IN" to "hi")[c]
+    }
+
+    private fun langName(code: String): String = when (code.take(2).lowercase()) {
+        "fr" -> "française"; "en" -> "anglais"; "de" -> "allemand"; "es" -> "espagnol"; "it" -> "italien"; "pt" -> "portugais"
+        "nl" -> "néerlandais"; "tr" -> "turc"; "ja" -> "japonais"; "ko" -> "coréen"; "ar" -> "arabe"; "ru" -> "russe"
+        else -> code
     }
 
     private fun goFull() {
