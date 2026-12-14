@@ -694,6 +694,29 @@ class MainActivity : AppCompatActivity() {
             if (h.logo.startsWith("http")) img.load(h.logo) else img.setImageDrawable(null)
         }
 
+        // carte « direct » : la chaîne en cours et les trois prochaines émissions
+        val card = r.findViewById<LinearLayout>(R.id.hero_card)
+        if (c == null) {
+            card.visibility = View.GONE
+        } else {
+            card.visibility = View.VISIBLE
+            fetchEpg(c)
+            val t = System.currentTimeMillis()
+            val list = epgOf(c)
+            val cur = list.firstOrNull { it.start <= t && t < it.stop }
+            val next = list.filter { it.start > t }.take(3)
+            r.findViewById<TextView>(R.id.hc_name).text = c.name
+            r.findViewById<TextView>(R.id.hc_now).text =
+                cur?.let { "${hhmm.format(it.start)} · ${it.title}" } ?: "Pas de programme disponible"
+            val times = listOf(R.id.hc_t1, R.id.hc_t2, R.id.hc_t3)
+            val titles = listOf(R.id.hc_p1, R.id.hc_p2, R.id.hc_p3)
+            for (i in 0..2) {
+                val pr = next.getOrNull(i)
+                r.findViewById<TextView>(times[i]).text = pr?.let { hhmm.format(it.start) } ?: ""
+                r.findViewById<TextView>(titles[i]).text = pr?.title ?: ""
+            }
+        }
+
         val p = profiles.getOrNull(active)
         r.findViewById<TextView>(R.id.f_left).text =
             p?.let { "Playlist : ${it.name} · ${if (it.xtream) "Xtream Codes" else "M3U"}" } ?: ""
@@ -899,6 +922,7 @@ class MainActivity : AppCompatActivity() {
                     if (i >= 0) epgRows.adapter?.notifyItemChanged(i)
                 }
                 if (screen == "player" && current == c) updateOsd()
+                if (screen == "home") refreshHome()
                 if (l.isNotEmpty() && screen == "browse") {
                     val i = shown.indexOf(c)
                     if (i >= 0) listView.adapter?.notifyItemChanged(i)
