@@ -279,9 +279,7 @@ class MainActivity : AppCompatActivity() {
         val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(30_000, 90_000, 2_500, 5_000)   // plus de marge réseau : moins de saccades
             .setPrioritizeTimeOverSizeThresholds(true).build()
-        val renderers = io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(this)
-            .setEnableDecoderFallback(true)                       // si un décodeur échoue, essayer le suivant
-            .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val renderers = SoleaRenderers(this).setEnableDecoderFallback(true)
         player = ExoPlayer.Builder(this, renderers).setLoadControl(load)
             .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -289,8 +287,7 @@ class MainActivity : AppCompatActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(http)).build()
         // qualité maximale : pas de plafond de résolution (4K/8K si l'appareil sait), meilleur débit, son multicanal
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setMaxVideoBitrate(Int.MAX_VALUE)
-            .setForceHighestSupportedBitrate(true).setMaxAudioChannelCount(8).build()
+            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setMaxVideoBitrate(Int.MAX_VALUE).build()
         previewView.player = player
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -316,10 +313,8 @@ class MainActivity : AppCompatActivity() {
                 val vost = c.name.contains("VOSTFR", true) || c.group.contains("VOSTFR", true)
                 trace("audio=${langs.joinToString(",")}")
                 if (want != null && !vost && want !in langs) {
-                    // pas de piste dans ta langue : on le dit franchement et on active les sous-titres s'il y en a
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                        .setPreferredTextLanguage(want).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
-                    showStatus("Pas de version " + Locale(want).getDisplayLanguage(Locale.FRENCH) + " : audio $names (sous-titres activés si disponibles)", 7_000)
+                    // pas de piste dans ta langue : on le dit franchement ; sous-titres au choix (touche Menu)
+                    showStatus("Pas de version " + Locale(want).getDisplayLanguage(Locale.FRENCH) + " : audio $names · sous-titres dans le menu ☰", 7_000)
                 } else if (langs.size > 1 || (want != null && want !in langs)) {
                     showStatus("Audio : $names", 4_000)
                 }
@@ -1078,9 +1073,9 @@ class MainActivity : AppCompatActivity() {
         // fichiers multi-langues : on lance la langue du pays choisi (ex. français), et les sous-titres français pour les « VOSTFR »
         val vost = item.name.contains("VOSTFR", true) || item.group.contains("VOSTFR", true)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !vost)
             .setPreferredAudioLanguage(if (vost || item.kind == LIVE) null else mainLanguage())
-            .setPreferredTextLanguage(if (item.kind == LIVE) null else if (vost) "fr" else mainLanguage())
+            .setPreferredTextLanguage(if (vost) "fr" else null)
             .build()
         if (item.kind == LIVE) {
             player.setMediaItem(mi.build())
@@ -2164,5 +2159,21 @@ class MainActivity : AppCompatActivity() {
             zoom(v, 1.07f)
             v.setOnClickListener { play(epItem(s, e)); goFull() }
         }
+    }
+}
+
+/** Décodeurs : la puce de l'appareil d'abord ; FFmpeg en secours pour le son seulement (AC3, E-AC3, DTS, TrueHD…). */
+@androidx.media3.common.util.UnstableApi
+class SoleaRenderers(ctx: android.content.Context) : androidx.media3.exoplayer.DefaultRenderersFactory(ctx) {
+    override fun buildAudioRenderers(
+        context: android.content.Context, extensionRendererMode: Int,
+        mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, enableDecoderFallback: Boolean,
+        audioSink: androidx.media3.exoplayer.audio.AudioSink, eventHandler: android.os.Handler,
+        eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+        out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>
+    ) {
+        super.buildAudioRenderers(context, EXTENSION_RENDERER_MODE_OFF, mediaCodecSelector, enableDecoderFallback,
+            audioSink, eventHandler, eventListener, out)
+        out.add(io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
     }
 }
