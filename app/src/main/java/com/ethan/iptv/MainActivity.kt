@@ -58,8 +58,8 @@ class MainActivity : AppCompatActivity() {
         const val DEFAULT_URL = "https://iptv-org.github.io/iptv/countries/fr.m3u"
         val ADULT = Regex("adult|xxx|\\+18|18\\+|porn", RegexOption.IGNORE_CASE)
         val PALETTE = intArrayOf(
-            0xFFFF6A3D.toInt(), 0xFFFF3D6E.toInt(), 0xFF22C7B8.toInt(), 0xFF1479A8.toInt(),
-            0xFFF5B83D.toInt(), 0xFFE8742C.toInt(), 0xFF7C8CFF.toInt(), 0xFF3D4FD8.toInt()
+            0xFFF2A63B.toInt(), 0xFFE5484D.toInt(), 0xFFF2A63B.toInt(), 0xFF2E333C.toInt(),
+            0xFFF2A63B.toInt(), 0xFFD98A22.toInt(), 0xFF7C8CFF.toInt(), 0xFF3D4FD8.toInt()
         )
     }
 
@@ -517,16 +517,38 @@ class MainActivity : AppCompatActivity() {
         loadProfile(profiles[i])
     }
 
+    private var splashShown = false
+
+    /** Animation d'ouverture (une fois par lancement), puis le texte de chargement apparaît doucement. */
+    private fun playSplash() {
+        val r = screens["loading"]!!
+        val sp = r.findViewById<SplashView>(R.id.ld_splash)
+        val txt = r.findViewById<View>(R.id.ld_text)
+        val spin = r.findViewById<View>(R.id.ld_spin)
+        if (splashShown) { sp.finish(); txt.alpha = 1f; spin.alpha = 1f; return }
+        splashShown = true
+        txt.alpha = 0f; spin.alpha = 0f
+        sp.start()
+        txt.animate().alpha(1f).setStartDelay(2100).setDuration(400).start()
+        spin.animate().alpha(1f).setStartDelay(2300).setDuration(400).start()
+    }
+
     private fun loadProfile(p: Profile) {
         stack.clear()
         screens["loading"]!!.findViewById<TextView>(R.id.ld_text).text =
             "Connexion à « ${p.name} »… chargement des chaînes, films et séries"
         show("loading", false)
+        val animated = !splashShown
+        playSplash()
+        val t0 = System.currentTimeMillis()
         thread {
             try {
                 val x = if (p.xtream) Xtream(p.url, p.user, p.pass, prefs.getBoolean("forceTs", false)) else null
                 val lg = x?.login()
                 val pl = if (x == null) M3u.parse(Net.text(p.url)) else null
+                // laisser l'animation d'ouverture se terminer avant d'afficher l'accueil
+                val wait = 2400 - (System.currentTimeMillis() - t0)
+                if (animated && wait > 0) Thread.sleep(wait)
                 runOnUiThread {
                     if (pl != null && pl.items.isEmpty()) {
                         loginFailed(p, "aucune chaîne trouvée dans cette playlist")
@@ -1642,7 +1664,7 @@ class MainActivity : AppCompatActivity() {
                 times.addView(TextView(this).apply {
                     text = hhmm.format(Date(epgStart + i * 1_800_000L))
                     setTextColor(col(R.color.mute)); textSize = 12f
-                    typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.outfit)
+                    typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.instrument_regular)
                 }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
                     leftMargin = (w.toFloat() * i / slots).toInt()
                 })
@@ -1699,7 +1721,7 @@ class MainActivity : AppCompatActivity() {
                     text = (if (replay) "⟲ " else "") + "${p.title}\n${hhmm.format(Date(p.start))} – ${hhmm.format(Date(p.stop))}"
                     maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                     setTextColor(col(R.color.ink)); textSize = 12f
-                    typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.outfit_semibold)
+                    typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.instrument_semibold)
                     setPadding(dp(10f).toInt(), 0, dp(6f).toInt(), 0)
                     gravity = android.view.Gravity.CENTER_VERTICAL
                     setBackgroundResource(if (isNow) R.drawable.epg_now else R.drawable.epg_prog)
@@ -1745,7 +1767,7 @@ class MainActivity : AppCompatActivity() {
             list.addView(TextView(this).apply {
                 text = title
                 setTextColor(col(R.color.mute)); textSize = 13f
-                typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.outfit)
+                typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.instrument_regular)
                 setPadding(0, dp(14f).toInt(), 0, dp(6f).toInt())
             })
             val row = android.widget.LinearLayout(this)

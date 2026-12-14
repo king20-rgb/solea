@@ -20,13 +20,13 @@
 
     <!-- Textes -->
     <style name="T">
-        <item name="android:fontFamily">@font/outfit</item>
+        <item name="android:fontFamily">@font/instrument_regular</item>
         <item name="android:textColor">@color/ink</item>
         <item name="android:textSize">15sp</item>
         <item name="android:includeFontPadding">false</item>
     </style>
-    <style name="T.Semi"><item name="android:fontFamily">@font/outfit_semibold</item></style>
-    <style name="T.Bold"><item name="android:fontFamily">@font/outfit_extrabold</item></style>
+    <style name="T.Semi"><item name="android:fontFamily">@font/instrument_semibold</item></style>
+    <style name="T.Bold"><item name="android:fontFamily">@font/instrument_bold</item></style>
     <style name="T.Mute"><item name="android:textColor">@color/mute</item><item name="android:textSize">13sp</item></style>
     <style name="T.Label"><item name="android:textColor">@color/mute</item><item name="android:textSize">12sp</item><item name="android:layout_marginTop">10dp</item><item name="android:layout_marginBottom">4dp</item></style>
 

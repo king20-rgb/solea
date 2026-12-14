@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0B1220</color>
-    <color name="s1">#121C2E</color>
-    <color name="s2">#1A2740</color>
-    <color name="line">#24334F</color>
-    <color name="ink">#F4EFE6</color>
-    <color name="mute">#8E9BB3</color>
-    <color name="sun">#FF6A3D</color>
-    <color name="rose">#FF3D6E</color>
-    <color name="sea">#22C7B8</color>
-    <color name="gold">#F5B83D</color>
-    <color name="onsun">#1A0B05</color>
+    <color name="bg">#1A1D23</color>
+    <color name="s1">#262A32</color>
+    <color name="s2">#2E333C</color>
+    <color name="line">#3A3F48</color>
+    <color name="ink">#F1EEE8</color>
+    <color name="mute">#9DA3AD</color>
+    <color name="sun">#F2A63B</color>
+    <color name="rose">#E5484D</color>
+    <color name="sea">#F2A63B</color>
+    <color name="gold">#F2A63B</color>
+    <color name="onsun">#1A1D23</color>
 </resources>
