@@ -884,9 +884,13 @@ class MainActivity : AppCompatActivity() {
         val x = xt ?: return
         if (c.kind != LIVE || !epgAsked.add(c.id)) return
         thread {
-            val sid = c.epgSid.ifEmpty { c.id }
-            val l = (if (c.archive > 0) x.fullEpg(sid) else x.shortEpg(sid))
-                .ifEmpty { if (sid != c.id) x.shortEpg(c.id) else emptyList() }
+            // essaie chaque variante de la chaîne (identifiants séparés par des virgules) jusqu'à trouver des programmes
+            val sids = (c.epgSid.split(",") + c.id).filter { it.isNotBlank() }.distinct()
+            var l: List<Prog> = emptyList()
+            for (sid in sids) {
+                l = if (c.archive > 0) x.fullEpg(sid) else x.shortEpg(sid)
+                if (l.isNotEmpty()) break
+            }
             runOnUiThread {
                 epgShort[c.id] = l
                 if (epgShown == c && screen == "browse") showEpg(c)

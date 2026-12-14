@@ -143,10 +143,12 @@ object Rubrics {{
                 val best = sorted[0]
                 val rub = sorted.firstOrNull {{ it.matched }}?.rubric ?: best.rubric
                 // le guide des programmes n'est parfois rempli que sur une autre version (HEVC, 4K…) de la même chaîne
-                val donor = sorted.firstOrNull {{ it.item.tvgId.isNotEmpty() }}?.item
+                // toutes les variantes qui ont un guide, dans l'ordre de qualité : l'app essaie chacune jusqu'à trouver des programmes
+                val withGuide = sorted.map {{ it.item }}.filter {{ it.tvgId.isNotEmpty() }}
+                val donor = withGuide.firstOrNull()
                 val shown = best.item.copy(name = QSUFFIX.replace(best.item.name, "").ifBlank {{ best.item.name }}, group = "FR · $rub",
                     tvgId = best.item.tvgId.ifEmpty {{ donor?.tvgId ?: "" }},
-                    epgSid = if (best.item.tvgId.isEmpty() && donor != null) donor.id else "")
+                    epgSid = withGuide.map {{ it.id }}.distinct().take(8).joinToString(","))
                 out.getOrPut(rub) {{ ArrayList() }} += shown
             }}
             out[EVENTS] = events.sortedBy {{ if (it.first == "live") 0 else if (it.first == "next") 1 else 2 }}
