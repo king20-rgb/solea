@@ -884,7 +884,9 @@ class MainActivity : AppCompatActivity() {
         val x = xt ?: return
         if (c.kind != LIVE || !epgAsked.add(c.id)) return
         thread {
-            val l = if (c.archive > 0) x.fullEpg(c.id) else x.shortEpg(c.id)
+            val sid = c.epgSid.ifEmpty { c.id }
+            val l = (if (c.archive > 0) x.fullEpg(sid) else x.shortEpg(sid))
+                .ifEmpty { if (sid != c.id) x.shortEpg(c.id) else emptyList() }
             runOnUiThread {
                 epgShort[c.id] = l
                 if (epgShown == c && screen == "browse") showEpg(c)
