@@ -95,6 +95,25 @@ def expect(pattern, since, what, timeout=30, fatal=False):
     log(f"   ✓ {what} en {dt:.1f} s  ({line})")
     return line
 
+def picture(what):
+    """Vérifie que l'image vidéo est vraiment visible : pas écran vert/noir uni (bug de décodeur)."""
+    raw = adb("exec-out", "screencap", binary=True)
+    w, h = int.from_bytes(raw[0:4], "little"), int.from_bytes(raw[4:8], "little")
+    px = raw[len(raw) - w * h * 4:]
+    green = dark = 0; colors = set(); total = 0
+    for y in range(h // 6, h * 5 // 6, h // 40):
+        for x in range(w // 6, w * 5 // 6, w // 60):
+            i = (y * w + x) * 4
+            r, g, b = px[i], px[i + 1], px[i + 2]
+            total += 1
+            if g > 90 and r < 50 and b < 50: green += 1
+            if r < 20 and g < 20 and b < 20: dark += 1
+            colors.add((r // 32, g // 32, b // 32))
+    ok = green < total * 0.5 and dark < total * 0.9 and len(colors) >= 8
+    msg = f"{what} : image vidéo visible (vert {green * 100 // total} %, noir {dark * 100 // total} %, {len(colors)} teintes)"
+    if ok: log("   ✓ " + msg)
+    else: problem(msg.replace("image vidéo visible", "IMAGE ABSENTE OU UNIE"))
+
 def ime_shown():
     return "mInputShown=true" in adb("shell", "dumpsys", "input_method")
 
@@ -172,6 +191,7 @@ m = mark(); key("KEYCODE_DPAD_DOWN")
 expect(r"play kind=0", m, "zapping chaîne suivante", 10)
 expect(r"ready", m, "chaîne suivante prête", 25)
 shot("lecteur_zapping", 2)
+picture("chaîne en plein écran")
 m = mark(); key("KEYCODE_MENU")
 expect(r"side=open", m, "panneau d'options de lecture", 5)
 shot("options_lecture", 1)
@@ -214,6 +234,7 @@ shot("fiche_film", 3)
 m = mark(); key("KEYCODE_DPAD_CENTER")
 expect(r"ready", m, "film prêt à la lecture", 30)
 shot("lecture_film", 6)
+picture("film")
 key("KEYCODE_DPAD_RIGHT"); shot("film_avance_10s", 1)
 m = mark(); key("KEYCODE_BACK")
 expect(r"screen=detail", m, "retour fiche", 10)
@@ -238,6 +259,7 @@ m = mark(); key("KEYCODE_DPAD_CENTER")
 expect(r"play kind=1 .*S2 E3", m, "épisode S2 E3 lancé", 10)
 expect(r"ready", m, "épisode prêt", 30)
 shot("lecture_episode", 4)
+picture("épisode de série")
 key("KEYCODE_BACK"); key("KEYCODE_BACK")
 m = mark(); key("KEYCODE_BACK")
 expect(r"screen=home", m, "retour accueil", 10)
