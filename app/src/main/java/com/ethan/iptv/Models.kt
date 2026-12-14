@@ -101,6 +101,15 @@ object Names {
 
     private val PREFIX = Regex("^\\s*[\\[(]?([A-Za-z0-9+&][A-Za-z0-9+&-]{0,8})[\\])]?\\s*[:|]\\s*")
     private val SPACES = Regex("\\s{2,}")
+    /** « FR - Anora (2024) » : code pays suivi d'un tiret (films et séries de ce fournisseur). */
+    private val DASHPREFIX = Regex("^\\s*([A-Z]{2,3})\\s+-\\s+")
+    private val COUNTRY_WORDS = mapOf(
+        "FRANCE" to "FR", "FRENCH" to "FR", "GERMANY" to "DE", "DEUTSCHLAND" to "DE", "ESPAÑA" to "ES", "SPAIN" to "ES",
+        "ITALY" to "IT", "ITALIA" to "IT", "BELGIUM" to "BE", "NETHERLANDS" to "NL", "PORTUGAL" to "PT", "TURKISH" to "TR",
+        "TURKEY" to "TR", "GREECE" to "GR", "POLAND" to "PL", "ROMANIAN" to "RO", "ENGLISH" to "EN", "QUÉBEC" to "QC",
+        "SWEDEN" to "SE", "NORSK" to "NO", "DANSK" to "DK", "SUOMI" to "FI", "INDIA" to "IN", "HINDI" to "IN",
+        "PAKISTAN" to "PK", "PHILIPPINES" to "PH", "ARABIC" to "AR", "RUSSIA" to "RU", "BRAZIL" to "BR"
+    )
     private val TAGS = Regex(
         "^((8K|4K|FHD|UHD|HD)\\s*)?EXCLUSIVE$|^ALL$|^\\(?\\d{4}-\\d{2}-\\d{2}.*|^\\d{1,2}:\\d{2}.*|^(MON|TUE|WED|THU|FRI|SAT|SUN)\\s+\\d.*",
         RegexOption.IGNORE_CASE
@@ -153,7 +162,7 @@ object Names {
     }
 
     private fun simple(raw: String): String {
-        val s = DATEP.replace(PREFIX.replaceFirst(stripSymbols(raw), ""), "")
+        val s = DATEP.replace(DASHPREFIX.replaceFirst(PREFIX.replaceFirst(stripSymbols(raw), ""), ""), "")
         val c = SPACES.replace(soften(s.trim().trim('|', '-', ':', '•', '#', ' ')), " ").trim()
         return c.ifEmpty { raw.trim() }
     }
@@ -185,8 +194,15 @@ object Names {
     fun category(raw: String): String {
         val s = stripSymbols(raw)
         val m = PREFIX.find(s)
-        val body = SPACES.replace(soften(PREFIX.replaceFirst(s, "").trim().trim('|', '-', ':', '#', ' ')), " ").trim()
-        val country = m?.groupValues?.get(1)?.uppercase()
+        val d = if (m == null) DASHPREFIX.find(s) else null
+        var rest = if (m != null) PREFIX.replaceFirst(s, "") else if (d != null) DASHPREFIX.replaceFirst(s, "") else s
+        var country = (m ?: d)?.groupValues?.get(1)?.uppercase()
+        if (country == null) {       // « FRANCE SÉRIES », « GERMANY DRAMA » : le pays est le premier mot
+            val first = rest.trim().substringBefore(' ').uppercase()
+            val code = COUNTRY_WORDS[first]
+            if (code != null && rest.trim().contains(' ')) { country = code; rest = rest.trim().substringAfter(' ') }
+        }
+        val body = SPACES.replace(soften(rest.trim().trim('|', '-', ':', '#', ' ')), " ").trim()
         return when {
             body.isEmpty() -> raw.trim()
             country != null -> "$country · $body"

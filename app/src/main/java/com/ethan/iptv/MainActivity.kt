@@ -737,7 +737,10 @@ class MainActivity : AppCompatActivity() {
     private fun openBrowse(kind: Int, cat: String? = null) {
         mode = kind
         crumb("browse", when (kind) { LIVE -> "TV en direct"; MOVIE -> "Films"; SERIES -> "Séries"; else -> "Recherche" })
+        val sel = prefs.getStringSet("countries", emptySet()) ?: emptySet()
+        // les pays choisis passent en premier (même ordre que le fournisseur à l'intérieur), puis le reste
         val real = catList[kind].orEmpty().map { it.name }.filter(::countryOk)
+            .let { l -> if (sel.isEmpty()) l else l.filter { countryOf(it) in sel } + l.filter { countryOf(it) !in sel } }
         cats = when {
             kind == SEARCH -> listOf("🔍 « $query »")
             xt == null -> listOf(ALL, FAV, RECENT) + real
@@ -1024,8 +1027,13 @@ class MainActivity : AppCompatActivity() {
 
         val mi = MediaItem.Builder().setUri(item.url)
         if (item.url.contains(".m3u8", ignoreCase = true)) mi.setMimeType(MimeTypes.APPLICATION_M3U8)
+        // fichiers multi-langues : on lance la langue du pays choisi (ex. français), et les sous-titres français pour les « VOSTFR »
+        val vost = item.name.contains("VOSTFR", true) || item.group.contains("VOSTFR", true)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+            .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setPreferredAudioLanguage(if (vost || item.kind == LIVE) null else mainLanguage())
+            .setPreferredTextLanguage(if (vost) "fr" else null)
+            .build()
         if (item.kind == LIVE) {
             player.setMediaItem(mi.build())
         } else {
@@ -1035,6 +1043,15 @@ class MainActivity : AppCompatActivity() {
         }
         player.prepare()
         player.playWhenReady = true
+    }
+
+    /** Langue de lecture selon le premier pays choisi (FR → fr…). */
+    private fun mainLanguage(): String? {
+        val sel = prefs.getStringSet("countries", emptySet()) ?: emptySet()
+        val c = (if ("FR" in sel) "FR" else sel.sorted().firstOrNull()) ?: return null
+        return mapOf("FR" to "fr", "QC" to "fr", "BE" to "fr", "DE" to "de", "ES" to "es", "IT" to "it", "PT" to "pt", "BR" to "pt",
+            "NL" to "nl", "TR" to "tr", "PL" to "pl", "RO" to "ro", "GR" to "el", "SE" to "sv", "NO" to "no", "DK" to "da",
+            "FI" to "fi", "RU" to "ru", "AR" to "ar", "EN" to "en", "UK" to "en", "US" to "en", "GB" to "en", "IN" to "hi")[c]
     }
 
     private fun goFull() {

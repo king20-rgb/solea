@@ -27,10 +27,10 @@ EXTRA = [(6, "VIP: AZUR 1 ᴿᴬᵂ"), (6, "#### FRANCE VIP RAW ####"), (2, "FR:
          (7, "NO EVENT STREAMING NOW - | 8K EXCLUSIVE | FR: DISNEY+ PPV 3")]
 ALLNAMES = CHANNELS + [e[1] for e in EXTRA]
 ALLCATS = CH_CAT + [e[0] for e in EXTRA]
-VOD_CATS = ["Nouveautés", "Action", "Comédie", "Drame"]
-MOVIES = ["Mistral", "Le Dernier Port", "Sous le Soleil Noir", "La Corniche", "Vent du Large",
+VOD_CATS = ["FR - NOUVEAUTÉS ⁴ᴷ", "FR - ACTION", "FR - COMEDIE", "FR - VOSTFR"]
+MOVIES = ["FR - Mistral (2024)", "Le Dernier Port", "Sous le Soleil Noir", "La Corniche", "Vent du Large",
           "Calanque 13", "Nuit Bleue", "Les Pêcheurs", "Opération Sirocco", "Belle Mer"]
-SER_CATS = ["Policier", "Comédie"]
+SER_CATS = ["FRANCE POLICIER", "FRANCE COMEDIE"]
 SERIES = ["Port d'attache", "Brigade Sud", "La Plaine", "Massilia Club"]
 
 # ---------- gros catalogue, de la taille d'un vrai fournisseur ----------

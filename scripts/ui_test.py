@@ -202,7 +202,7 @@ expect(r"screen=home", m, "retour accueil", 10)
 # ---------- films ----------
 home_reset(); key("KEYCODE_DPAD_RIGHT")
 m = mark(); key("KEYCODE_DPAD_CENTER")
-expect(r"list mode=1 .* n=[1-9]", m, "grille des films", 30)
+expect(r"list mode=1 cat=FR · Nouveautés n=[1-9] first=Mistral \(2024\)$", m, "films : pays « FR » reconnu, préfixe « FR - » retiré", 30)
 shot("films_grille", 2)
 m = mark(); key("KEYCODE_DPAD_CENTER")
 expect(r"screen=detail", m, "fiche du film", 10)
