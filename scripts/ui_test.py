@@ -333,7 +333,7 @@ m = mark(); adb("shell", "input", "tap", "300", "90")
 expect(r"screen=home", m, "clic sur « Soléa » : retour accueil", 8)
 
 # ---------- vérifier ma playlist ----------
-go_home()
+go_home(); home_reset()
 m = mark(); key("KEYCODE_MENU")
 expect(r"grid=Réglages", m, "réglages ouverts", 10)
 keys("KEYCODE_DPAD_DOWN", 4); key("KEYCODE_DPAD_RIGHT")         # carte « Vérifier ma playlist »
