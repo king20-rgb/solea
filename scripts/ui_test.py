@@ -87,6 +87,10 @@ def expect(pattern, since, what, timeout=30, fatal=False):
     line, dt = wait_log(pattern, since, timeout)
     if line is None:
         (fail if fatal else problem)(f"{what} : rien après {timeout} s")
+        tail = [l.split("SoleaTest:", 1)[-1].strip() for l in logs()[-6:]]
+        log("   ↳ dernières traces : " + " ‖ ".join(tail))
+        crash = adb("logcat", "-d", "-b", "crash").strip()
+        if crash: log("   ↳ PLANTAGE : " + crash[-1500:])
         return None
     log(f"   ✓ {what} en {dt:.1f} s  ({line})")
     return line

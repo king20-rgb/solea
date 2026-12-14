@@ -186,7 +186,7 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
     }
 
     /** Résumé du classement (journal de test) : « Généralistes:3,Info:2… ». */
-    fun rubricSummary(): String = rubricCache?.entries?.joinToString(",") { "${it.key}:${it.value.size}" } ?: ""
+    fun rubricSummary(): String = Rubrics.ORDER.mapNotNull { r -> rubricCache?.get(r)?.takeIf { it.isNotEmpty() }?.let { "$r:${it.size}" } }.joinToString(",")
 
     private fun rubric(catId: String): List<Item> {
         val rub = catId.removePrefix(RUB).substringBefore(':')
