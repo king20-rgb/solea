@@ -719,6 +719,28 @@ class MainActivity : AppCompatActivity() {
                 else -> "${cats.size} catégories"
             }
         }
+        // Reprendre : jusqu'à quatre films ou épisodes commencés, cliquables à la télécommande
+        val resume = r.findViewById<android.widget.LinearLayout>(R.id.resume_items)
+        val inProg = inProgress().take(4)
+        r.findViewById<View>(R.id.resume_row).visibility = if (inProg.isEmpty()) View.GONE else View.VISIBLE
+        resume.removeAllViews()
+        for (item in inProg) {
+            val tile = TextView(this).apply {
+                text = item.name
+                setTextColor(col(R.color.ink))
+                textSize = 15f
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(14f).toInt(), dp(12f).toInt(), dp(14f).toInt(), dp(12f).toInt())
+                setBackgroundResource(R.drawable.hero_card_bg)
+                isFocusable = true
+                setOnFocusChangeListener { _, f -> setTextColor(if (f) col(R.color.onsun) else col(R.color.ink)) }
+                setOnClickListener { play(item) }
+            }
+            resume.addView(tile, android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(12f).toInt()
+            })
+        }
         r.findViewById<TextView>(R.id.home_movies_count).text = count(MOVIE, "films", "Aucun film")
         r.findViewById<TextView>(R.id.home_series_count).text = count(SERIES, "séries", "Aucune série")
 
