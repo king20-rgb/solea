@@ -61,7 +61,6 @@ class MainActivity : AppCompatActivity() {
             0xFF3B2F3F.toInt(), 0xFF2F3E37.toInt(), 0xFF40362A.toInt(), 0xFF2C3446.toInt(),
             0xFF43302F.toInt(), 0xFF2E3A3E.toInt(), 0xFF3A3340.toInt(), 0xFF33402F.toInt()
         )
-        )
     }
 
     // ---------- vues ----------
