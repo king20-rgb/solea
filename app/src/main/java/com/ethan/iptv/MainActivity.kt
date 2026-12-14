@@ -202,6 +202,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.isSoundEffectsEnabled = false   // pas de « clic » sonore en naviguant
         setContentView(R.layout.activity_main)
         mapOf(
             "login" to R.id.screen_login, "loading" to R.id.screen_loading, "home" to R.id.screen_home,
