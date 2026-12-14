@@ -276,7 +276,21 @@ class MainActivity : AppCompatActivity() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-        player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build()
+        val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 90_000, 2_500, 5_000)   // plus de marge réseau : moins de saccades
+            .setPrioritizeTimeOverSizeThresholds(true).build()
+        val renderers = io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(this)
+            .setEnableDecoderFallback(true)                       // si un décodeur échoue, essayer le suivant
+            .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        player = ExoPlayer.Builder(this, renderers).setLoadControl(load)
+            .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(http)).build()
+        // qualité maximale : pas de plafond de résolution (4K/8K si l'appareil sait), meilleur débit, son multicanal
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setMaxVideoBitrate(Int.MAX_VALUE)
+            .setForceHighestSupportedBitrate(true).setMaxAudioChannelCount(8).build()
         previewView.player = player
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -287,7 +301,7 @@ class MainActivity : AppCompatActivity() {
                     showStatus("Reconnexion…")
                     ui.postDelayed({ player.prepare(); player.play() }, 2000)
                 } else {
-                    showStatus("« ${current?.name ?: ""} » est indisponible pour le moment.")
+                    showStatus("« ${current?.name ?: ""} » est indisponible (${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')}).")
                 }
             }
             override fun onTracksChanged(tracks: Tracks) {

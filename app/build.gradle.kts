@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.ethan.iptv"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.ethan.iptv"
@@ -50,8 +50,9 @@ android {
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
+    implementation("androidx.media3:media3-exoplayer:1.7.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.7.1")
+    implementation("androidx.media3:media3-ui:1.7.1")
     implementation("io.coil-kt:coil:2.7.0")
+    implementation("io.github.anilbeesetti:nextlib-media3ext:1.7.1-0.9.0")   // décodeurs FFmpeg : AC3, E-AC3, DTS, TrueHD, HEVC…
 }
