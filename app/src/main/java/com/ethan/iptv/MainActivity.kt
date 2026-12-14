@@ -156,6 +156,23 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
+    private var decodeFallbacks = 0
+
+    /** Nom d'un film sans ses mentions de qualité, pour retrouver les autres versions du même film. */
+    private fun baseTitle(name: String): String =
+        name.replace(Regex("(?i)\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264|x265|vf|vostfr|multi|fr)\\b"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().lowercase()
+
+    /** Une version plus légère (sans 4K ni HEVC) du même film, si le catalogue en propose une. */
+    private fun alternativeVersion(c: Item): Item? {
+        val heavy = Regex("(?i)4k|uhd|hevc|h265|x265").containsMatchIn(c.name)
+        if (!heavy) return null
+        val base = baseTitle(c.name)
+        return mList(MOVIE).firstOrNull {
+            it.id != c.id && baseTitle(it.name) == base && !Regex("(?i)4k|uhd|hevc|h265|x265").containsMatchIn(it.name)
+        }
+    }
+
     /** Un flux qui reste en « Chargement… » sans jamais échouer : après 10 s on tente l'autre format, puis on prévient. */
     private val watchdog = Runnable {
         if (current?.kind == LIVE && player.playbackState != Player.STATE_READY) {
@@ -294,6 +311,18 @@ class MainActivity : AppCompatActivity() {
             override fun onPlayerError(error: PlaybackException) {
                 trace("playerError ${error.errorCodeName}")
                 if (tryAltFormat()) return
+                // fichier que la télé ne sait pas décoder (souvent 4K / HEVC) : on bascule toute seule sur une autre version du même film
+                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && decodeFallbacks < 1) {
+                    val c = current
+                    val alt = c?.takeIf { it.kind == MOVIE }?.let { alternativeVersion(it) }
+                    if (alt != null) {
+                        decodeFallbacks++
+                        trace("decodeFallback ${alt.name}")
+                        showStatus("Autre version…", 0)
+                        play(alt)
+                        return
+                    }
+                }
                 if (retries < 2) {               // coupure réseau : relance automatique
                     retries++
                     showStatus("Reconnexion…")
@@ -1131,6 +1160,7 @@ class MainActivity : AppCompatActivity() {
         current = item
         retries = 0
         altTried = false
+        decodeFallbacks = 0
         audioNoted = ""
         ui.removeCallbacks(watchdog)
         if (item.kind == LIVE) ui.postDelayed(watchdog, 10_000)
