@@ -126,6 +126,30 @@ class MainActivity : AppCompatActivity() {
     private var current: Item? = null
     private var retries = 0
     private var altTried = false
+
+    /** Essaie l'autre format de flux (HLS <-> TS) une seule fois ; faux s'il n'y a rien à essayer. */
+    private fun tryAltFormat(): Boolean {
+        val c = current ?: return false
+        if (c.kind != LIVE || altTried || xt == null) return false
+        val alt = if (c.url.endsWith(".m3u8")) c.url.removeSuffix(".m3u8") + ".ts"
+                  else if (c.url.endsWith(".ts")) c.url.removeSuffix(".ts") + ".m3u8" else return false
+        altTried = true
+        trace("altFormat ${alt.substringAfterLast('.')}")
+        showStatus("Autre format…", 0)
+        val mi = MediaItem.Builder().setUri(alt)
+        if (alt.endsWith(".m3u8")) mi.setMimeType(MimeTypes.APPLICATION_M3U8)
+        player.setMediaItem(mi.build()); player.prepare(); player.playWhenReady = true
+        ui.removeCallbacks(watchdog); ui.postDelayed(watchdog, 12_000)
+        return true
+    }
+
+    /** Un flux qui reste en « Chargement… » sans jamais échouer : après 10 s on tente l'autre format, puis on prévient. */
+    private val watchdog = Runnable {
+        if (current?.kind == LIVE && player.playbackState != Player.STATE_READY) {
+            trace("watchdog stuck")
+            if (!tryAltFormat()) showStatus("« ${current?.name ?: ""} » ne répond pas. Essaie une autre chaîne ou « Actualiser la playlist ».", 8_000)
+        }
+    }
     private var detail: Item? = null
     private var seasons: Map<Int, List<Episode>> = emptyMap()
     private var curSeason = 0
@@ -244,21 +268,7 @@ class MainActivity : AppCompatActivity() {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 trace("playerError ${error.errorCodeName}")
-                val c = current
-                if (c != null && c.kind == LIVE && !altTried && xt != null) {
-                    // beaucoup de chaînes ne marchent qu'en HLS ou qu'en TS : on essaie l'autre format avant d'abandonner
-                    altTried = true
-                    val alt = if (c.url.endsWith(".m3u8")) c.url.removeSuffix(".m3u8") + ".ts"
-                              else if (c.url.endsWith(".ts")) c.url.removeSuffix(".ts") + ".m3u8" else null
-                    if (alt != null) {
-                        trace("altFormat ${alt.substringAfterLast('.')}")
-                        showStatus("Autre format…", 0)
-                        val mi = MediaItem.Builder().setUri(alt)
-                        if (alt.endsWith(".m3u8")) mi.setMimeType(MimeTypes.APPLICATION_M3U8)
-                        player.setMediaItem(mi.build()); player.prepare(); player.playWhenReady = true
-                        return
-                    }
-                }
+                if (tryAltFormat()) return
                 if (retries < 2) {               // coupure réseau : relance automatique
                     retries++
                     showStatus("Reconnexion…")
@@ -269,7 +279,7 @@ class MainActivity : AppCompatActivity() {
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_BUFFERING) showStatus("Chargement…", 0)
-                if (state == Player.STATE_READY) { status.visibility = View.GONE; trace("ready") }
+                if (state == Player.STATE_READY) { status.visibility = View.GONE; ui.removeCallbacks(watchdog); trace("ready") }
                 if (state == Player.STATE_ENDED && current?.kind != LIVE) {
                     current?.let { prefs.edit().remove("pos:${it.url}").apply() }
                     if (screen == "player") back()
@@ -848,7 +858,7 @@ class MainActivity : AppCompatActivity() {
             bar.progress = ((now - cur.start) * 100 / (cur.stop - cur.start).coerceAtLeast(1)).toInt()
             bar.visibility = View.VISIBLE
             desc.text = cur.desc
-            next.text = list.filter { it.start >= cur.stop }.take(4)
+            next.text = list.filter { it.start >= cur.stop }.take(6)
                 .joinToString("\n") { "${hhmm.format(Date(it.start))}    ${it.title}" }
         } else {
             time.text = "En direct  ·  ${c.group}"
@@ -1001,6 +1011,8 @@ class MainActivity : AppCompatActivity() {
         current = item
         retries = 0
         altTried = false
+        ui.removeCallbacks(watchdog)
+        if (item.kind == LIVE) ui.postDelayed(watchdog, 10_000)
         trace("play kind=${item.kind} name=${item.name}")
         recentItems.removeAll { it.favKey == item.favKey }
         recentItems.add(0, item)
