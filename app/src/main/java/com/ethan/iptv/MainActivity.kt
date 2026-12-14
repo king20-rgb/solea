@@ -57,9 +57,10 @@ class MainActivity : AppCompatActivity() {
         const val SEARCH = 3
         const val DEFAULT_URL = "https://iptv-org.github.io/iptv/countries/fr.m3u"
         val ADULT = Regex("adult|xxx|\\+18|18\\+|porn", RegexOption.IGNORE_CASE)
-        val PALETTE = intArrayOf(
-            0xFFF2A63B.toInt(), 0xFFE5484D.toInt(), 0xFFF2A63B.toInt(), 0xFF2E333C.toInt(),
-            0xFFF2A63B.toInt(), 0xFFD98A22.toInt(), 0xFF7C8CFF.toInt(), 0xFF3D4FD8.toInt()
+        val PALETTE = intArrayOf(   // teintes sourdes, une par chaîne ou affiche sans image
+            0xFF3B2F3F.toInt(), 0xFF2F3E37.toInt(), 0xFF40362A.toInt(), 0xFF2C3446.toInt(),
+            0xFF43302F.toInt(), 0xFF2E3A3E.toInt(), 0xFF3A3340.toInt(), 0xFF33402F.toInt()
+        )
         )
     }
 
@@ -1982,9 +1983,8 @@ class MainActivity : AppCompatActivity() {
     private fun col(id: Int) = ContextCompat.getColor(this, id)
 
     private fun fallback(seed: String): GradientDrawable {
-        val i = ((seed.hashCode() and 0x7fffffff) % 4) * 2
-        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(PALETTE[i], PALETTE[i + 1]))
-            .apply { cornerRadius = dp(10f) }
+        val i = (seed.hashCode() and 0x7fffffff) % PALETTE.size
+        return GradientDrawable().apply { setColor(PALETTE[i]); cornerRadius = dp(10f) }
     }
 
     private fun initials(name: String) =
