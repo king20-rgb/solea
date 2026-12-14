@@ -173,6 +173,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** La même chaîne en version normale (« Ligue 1+ 4K » → « Ligue 1+ 01 »), si la playlist en propose une. */
+    private fun lighterLive(c: Item): Item? {
+        val heavy = Regex("(?i)\\s*(4k|uhd|hevc|h265|x265)\\b\\s*")
+        if (!heavy.containsMatchIn(c.name)) return null
+        val base = c.name.replace(heavy, " ").replace(Regex("\\s+"), " ").trim()
+        return live.firstOrNull {
+            it.id != c.id && it.group == c.group && !heavy.containsMatchIn(it.name) && it.name.startsWith(base, ignoreCase = true)
+        }
+    }
+
     /** Le même épisode dans une version plus légère (sans 4K ni HEVC) de la série, si le catalogue en propose une. */
     private fun lighterEpisode(c: Item): Item? {
         val x = xt ?: return null
@@ -347,6 +357,10 @@ class MainActivity : AppCompatActivity() {
                 if (tryAltFormat()) return
                 // fichier que la télé ne sait pas décoder (souvent 4K / HEVC) : on bascule toute seule sur une version plus légère
                 val c = current
+                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && decodeFallbacks < 1 && c != null && c.kind == LIVE) {
+                    // chaîne 4K que l'appareil ne sait pas décoder : on passe sur la même chaîne en version normale
+                    lighterLive(c)?.let { switchToLighter(it); return }
+                }
                 if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && decodeFallbacks < 1 && c != null && c.kind == MOVIE) {
                     if (!c.id.startsWith("ep")) {
                         alternativeVersion(c)?.let { switchToLighter(it); return }
