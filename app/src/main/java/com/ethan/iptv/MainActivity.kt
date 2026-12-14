@@ -290,21 +290,6 @@ class MainActivity : AppCompatActivity() {
                     showStatus("« ${current?.name ?: ""} » est indisponible pour le moment.")
                 }
             }
-            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                val c = current ?: return
-                if (c.kind == LIVE) return
-                val langs = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-                    .flatMap { g -> (0 until g.length).mapNotNull { g.getTrackFormat(it).language } }.distinct()
-                val subs = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-                    .flatMap { g -> (0 until g.length).mapNotNull { g.getTrackFormat(it).language } }.distinct()
-                trace("audio=$langs subs=$subs")
-                val want = mainLanguage() ?: return
-                if (langs.isNotEmpty() && langs.none { it.startsWith(want) }) {
-                    // le fichier lui-même dit ce qu'il contient : on prévient au lieu de laisser croire que c'est du français
-                    showStatus("Pas de piste ${langName(want)} dans ce fichier · audio : ${langs.joinToString { langName(it) }}" +
-                        if (subs.any { it.startsWith(want) }) " · sous-titres " + langName(want) + " activés" else "", 8_000)
-                }
-            }
             override fun onTracksChanged(tracks: Tracks) {
                 val c = current ?: return
                 if (c.kind == LIVE || audioNoted == c.url) return
