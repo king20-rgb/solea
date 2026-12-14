@@ -46,6 +46,9 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
             return s.trimEnd('/')
         }
 
+        /** Séries : « Grimm (2011) (US) » → « Grimm (2011) » (le pays de production n'est pas la langue). */
+        private val ORIGIN = Regex("\\s*\\([A-Z]{2}\\)\\s*$")
+
         private val FIELDS = setOf(
             "name", "num", "stream_icon", "cover", "epg_channel_id", "category_id", "stream_id", "series_id",
             "container_extension", "rating", "year", "releaseDate", "release_date", "is_adult",
@@ -104,7 +107,7 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
             }
             else -> {
                 val id = m["series_id"] ?: return null
-                Item(SERIES, id, Names.channel(m["name"] ?: id), m["cover"] ?: "", group(SERIES, m, "Séries"), "", "",
+                Item(SERIES, id, Names.channel(m["name"] ?: id).replace(ORIGIN, "").ifBlank { m["name"] ?: id }, m["cover"] ?: "", group(SERIES, m, "Séries"), "", "",
                     rating(m), year(m), 0, adult)
             }
         }
