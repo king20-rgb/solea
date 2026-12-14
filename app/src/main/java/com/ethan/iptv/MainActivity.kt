@@ -29,6 +29,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -126,6 +127,18 @@ class MainActivity : AppCompatActivity() {
     private var current: Item? = null
     private var retries = 0
     private var altTried = false
+    private var audioNoted = ""
+
+    /** Code de langue de piste audio (fre, fra, fr-FR…) → code à 2 lettres. */
+    private fun lang2(code: String?): String? {
+        val c = code?.lowercase()?.trim() ?: return null
+        if (c.isEmpty() || c == "und" || c == "mul") return null
+        return when (c.take(3)) {
+            "fra", "fre" -> "fr"; "eng" -> "en"; "deu", "ger" -> "de"; "spa" -> "es"; "ita" -> "it"; "por" -> "pt"
+            "nld", "dut" -> "nl"; "tur" -> "tr"; "ara" -> "ar"; "rus" -> "ru"; "pol" -> "pl"; "gre", "ell" -> "el"
+            else -> c.take(2)
+        }
+    }
 
     /** Essaie l'autre format de flux (HLS <-> TS) une seule fois ; faux s'il n'y a rien à essayer. */
     private fun tryAltFormat(): Boolean {
@@ -290,6 +303,26 @@ class MainActivity : AppCompatActivity() {
                     // le fichier lui-même dit ce qu'il contient : on prévient au lieu de laisser croire que c'est du français
                     showStatus("Pas de piste ${langName(want)} dans ce fichier · audio : ${langs.joinToString { langName(it) }}" +
                         if (subs.any { it.startsWith(want) }) " · sous-titres " + langName(want) + " activés" else "", 8_000)
+                }
+            }
+            override fun onTracksChanged(tracks: Tracks) {
+                val c = current ?: return
+                if (c.kind == LIVE || audioNoted == c.url) return
+                val langs = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
+                    .mapNotNull { lang2(it.getTrackFormat(0).language) }.distinct()
+                if (langs.isEmpty()) return
+                audioNoted = c.url
+                val names = langs.joinToString(", ") { Locale(it).getDisplayLanguage(Locale.FRENCH) }
+                val want = mainLanguage()
+                val vost = c.name.contains("VOSTFR", true) || c.group.contains("VOSTFR", true)
+                trace("audio=${langs.joinToString(",")}")
+                if (want != null && !vost && want !in langs) {
+                    // pas de piste dans ta langue : on le dit franchement et on active les sous-titres s'il y en a
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setPreferredTextLanguage(want).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+                    showStatus("Pas de version " + Locale(want).getDisplayLanguage(Locale.FRENCH) + " : audio $names (sous-titres activés si disponibles)", 7_000)
+                } else if (langs.size > 1 || (want != null && want !in langs)) {
+                    showStatus("Audio : $names", 4_000)
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {
@@ -1030,6 +1063,7 @@ class MainActivity : AppCompatActivity() {
         current = item
         retries = 0
         altTried = false
+        audioNoted = ""
         ui.removeCallbacks(watchdog)
         if (item.kind == LIVE) ui.postDelayed(watchdog, 10_000)
         trace("play kind=${item.kind} name=${item.name}")
@@ -1472,6 +1506,7 @@ class MainActivity : AppCompatActivity() {
                     val next = when (prefs.getString("player", "internal")) { "internal" -> "vlc"; "vlc" -> "mx"; else -> "internal" }
                     prefs.edit().putString("player", next).apply(); refreshGrid()
                 },
+                Row(R.drawable.ic_check, "Vérifier ma playlist", "Teste vraiment ton fournisseur : chaînes, films, séries") { diagnosticScreen() },
                 Row(R.drawable.ic_download, "Mises à jour", "Version ${appVersion()} · vérifier maintenant") { checkUpdate(true) },
                 Row(R.drawable.ic_info, "À propos", "Soléa ${appVersion()}") {
                     AlertDialog.Builder(this).setTitle("Soléa ${appVersion()}")
@@ -1496,6 +1531,63 @@ class MainActivity : AppCompatActivity() {
                     (if (p.xtream) "Xtream Codes" else "Lien M3U") + if (i == active) " · utilisée en ce moment" else " · appuie pour l'utiliser ou la modifier",
                     if (i == active) true else null) { profileActions(i) }
             } + Row(R.drawable.ic_plus, "Ajouter une playlist", "Compte Xtream Codes ou lien M3U") { editProfile(null) }
+        }
+    }
+
+    // ======================= Vérifier ma playlist =======================
+
+    private val diag = ArrayList<Row>()
+
+    private fun diagAdd(icon: Int, title: String, sub: String) = runOnUiThread {
+        diag.removeAll { it.title.startsWith("Vérification en cours") }
+        diag += Row(icon, title, sub)
+        if (screen == "grid") refreshGrid()
+    }
+
+    /** Vrai si l'adresse répond et envoie des données (lecture des premiers octets seulement). */
+    private fun probe(url: String): Boolean = try {
+        Net.open(url).use { it.read(ByteArray(512)) > 0 }
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Test réel, avec TA connexion et TON fournisseur : compte, catégories, contenus, et quelques flux essayés pour de vrai. */
+    private fun diagnosticScreen() {
+        diag.clear()
+        diag += Row(R.drawable.ic_refresh, "Vérification en cours…", "Ne ferme pas cet écran")
+        openGrid("Vérifier ma playlist", "Test réel de ta connexion et de ton fournisseur") { diag.toList() }
+        val x = xt
+        thread {
+            try {
+                diagAdd(R.drawable.ic_user, "Compte", if (expiry.isNotEmpty()) "Connexion OK · actif jusqu'au $expiry" else "Connexion OK")
+                val names = mapOf(LIVE to "Chaînes", MOVIE to "Films", SERIES to "Séries")
+                for (k in listOf(LIVE, MOVIE, SERIES)) {
+                    val cats = catList[k].orEmpty()
+                    if (cats.isEmpty()) { diagAdd(R.drawable.ic_info, names[k]!!, "Aucune catégorie chez ce fournisseur"); continue }
+                    var shown = ""
+                    var items: List<Item> = emptyList()
+                    for (c in cats.filter { countryOk(it.name) }.take(4)) {
+                        items = if (x != null) x.streams(k, c.id) else (mList(k).filter { it.group == c.name })
+                        if (items.isNotEmpty()) { shown = c.name; break }
+                    }
+                    diagAdd(if (items.isNotEmpty()) R.drawable.ic_live else R.drawable.ic_info, names[k]!!,
+                        "${cats.size} catégories" + if (items.isNotEmpty()) " · « $shown » : ${items.size} éléments, premier : ${items.first().name}" else " · aucune vide trouvée")
+                    // quelques flux essayés pour de vrai (chaînes et films ; une chaîne à la fois pour respecter la limite d'écrans)
+                    if (k != SERIES && items.isNotEmpty()) {
+                        val sample = (0 until minOf(5, items.size)).map { items[it * items.size / minOf(5, items.size)] }
+                        var ok = 0
+                        val bad = ArrayList<String>()
+                        for (smp in sample) if (probe(smp.url)) ok++ else bad += smp.name
+                        diagAdd(if (ok == sample.size) R.drawable.ic_play else R.drawable.ic_info, "Lecture : ${names[k]!!.lowercase()}",
+                            "$ok sur ${sample.size} répondent" + if (bad.isNotEmpty()) " · muets : ${bad.take(3).joinToString(", ")}" else "")
+                    }
+                }
+                val adult = catList.values.flatten().any { Names.ADULT.containsMatchIn(it.name) }
+                diagAdd(R.drawable.ic_lock, "Contenu adulte", if (adult) "⚠ une catégorie adulte est visible" else "Aucun : tout est masqué")
+                diagAdd(R.drawable.ic_info, "Terminé", "Si une ligne affiche « muets », ce flux ne répond pas chez ton fournisseur")
+            } catch (e: Exception) {
+                diagAdd(R.drawable.ic_info, "Vérification interrompue", e.message ?: "erreur réseau")
+            }
         }
     }
 
