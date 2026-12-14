@@ -670,6 +670,30 @@ class MainActivity : AppCompatActivity() {
             if (xt != null) "Toutes les saisons et épisodes" else "${catList[SERIES].orEmpty().size} catégories"
         r.findViewById<TextView>(R.id.home_live_count).text = count(LIVE, "chaînes", "Aucune chaîne")
 
+        // bandeau « Reprendre » : le dernier programme regardé
+        val h = recentItems.firstOrNull()
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val hello = if (hour in 5..17) "Bonjour" else "Bonsoir"
+        val img = r.findViewById<ImageView>(R.id.hero_img)
+        val bar = r.findViewById<View>(R.id.hero_bar)
+        if (h == null) {
+            r.findViewById<TextView>(R.id.hero_label).text = hello
+            r.findViewById<TextView>(R.id.hero_title).text = "Bienvenue sur Soléa"
+            r.findViewById<TextView>(R.id.hero_sub).text = "Choisis une chaîne, un film ou une série pour commencer."
+            bar.visibility = View.GONE
+            img.setImageDrawable(null)
+        } else {
+            r.findViewById<TextView>(R.id.hero_label).text = if (h.kind == LIVE) "$hello · tu regardais" else "Reprendre"
+            r.findViewById<TextView>(R.id.hero_title).text = h.name
+            r.findViewById<TextView>(R.id.hero_sub).text =
+                if (h.kind == LIVE) (nowNext(h).first?.title ?: "En direct maintenant") else h.group
+            val pr = if (h.kind == LIVE) 0f else progressOf(h.url)
+            bar.visibility = if (pr in 0.01f..0.97f) View.VISIBLE else View.GONE
+            r.findViewById<View>(R.id.hero_fill).layoutParams.width = (220 * resources.displayMetrics.density * pr).toInt()
+            r.findViewById<View>(R.id.hero_fill).requestLayout()
+            if (h.logo.startsWith("http")) img.load(h.logo) else img.setImageDrawable(null)
+        }
+
         val p = profiles.getOrNull(active)
         r.findViewById<TextView>(R.id.f_left).text =
             p?.let { "Playlist : ${it.name} · ${if (it.xtream) "Xtream Codes" else "M3U"}" } ?: ""
