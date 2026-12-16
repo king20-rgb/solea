@@ -22,5 +22,7 @@
    ✓ chaîne en plein écran : image vidéo visible (vert 16 %, noir 0 %, 36 teintes)
    ✓ panneau d'options de lecture en 0.0 s  (side=open)
 09 options_lecture : ok
+   ✓ retour à la liste en 0.0 s  (screen=browse)
+10 retour_liste : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
