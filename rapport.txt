@@ -46,5 +46,7 @@
 18 fiche_film_reprendre : ok
    ✓ retour accueil en 0.0 s  (screen=home)
 19 accueil_apres_film : ok
+   ✓ grille des séries en 0.0 s  (list mode=2 cat=FR · Policier n=2 first=Port d'attache)
+20 series_grille : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
