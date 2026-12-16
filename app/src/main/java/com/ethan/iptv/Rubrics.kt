@@ -109,6 +109,13 @@ object Rubrics {
         }
     }
 
+    /** Mention de qualite d'un nom normalise (« M6 UHD » -> « UHD ») ; vide s'il n'y en a pas. */
+    private fun qlabel(n: String): String {
+        val w = n.split(' ').toSet()
+        for (q in listOf("8K", "4K", "UHD", "FHD", "HD", "SD", "HEVC", "H265", "RAW", "VIP")) if (q in w) return q
+        return ""
+    }
+
     private fun key(n0: String): String {
         var n = clean(n0)
         for ((rx, rep) in ALIASES) n = rx.replace(n, rep)
@@ -161,10 +168,18 @@ object Rubrics {
                 // toutes les variantes qui ont un guide, dans l'ordre de qualité : l'app essaie chacune jusqu'à trouver des programmes
                 val withGuide = sorted.map { it.item }.filter { it.tvgId.isNotEmpty() }
                 val donor = withGuide.firstOrNull()
-                val shown = best.item.copy(name = QSUFFIX.replace(best.item.name, "").ifBlank { best.item.name }, group = "FR · $rub",
-                    tvgId = best.item.tvgId.ifEmpty { donor?.tvgId ?: "" },
-                    epgSid = withGuide.map { it.id }.distinct().take(8).joinToString(","))
-                out.getOrPut(rub) { ArrayList() } += shown
+                val sids = withGuide.map { it.id }.distinct().take(8).joinToString(",")
+                // une entree par qualite proposee (M6, M6 HD, M6 UHD, M6 4K) : on choisit la version qu'on veut,
+                // la meilleure en premier. Toutes partagent le meme guide des programmes.
+                val base = QSUFFIX.replace(best.item.name, "").ifBlank { best.item.name }.trim()
+                val seen = HashSet<String>()
+                for (c in sorted) {
+                    val lab = qlabel(norm(c.item.name))
+                    val nm = if (lab.isEmpty()) base else "$base $lab"
+                    if (!seen.add(nm)) continue      // deux flux de meme qualite : on n'en garde qu'un
+                    out.getOrPut(rub) { ArrayList() } += c.item.copy(name = nm, group = "FR · $rub",
+                        tvgId = c.item.tvgId.ifEmpty { donor?.tvgId ?: "" }, epgSid = sids)
+                }
             }
             out[EVENTS] = events.sortedBy { if (it.first == "live") 0 else if (it.first == "next") 1 else 2 }
                 .map { it.second.copy(group = "FR · $EVENTS") }.toMutableList()

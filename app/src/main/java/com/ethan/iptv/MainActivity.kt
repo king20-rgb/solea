@@ -206,14 +206,38 @@ class MainActivity : AppCompatActivity() {
         decodeFallbacks = 1
     }
 
-    /** Erreur de lecture sans solution de rechange : reconnexion automatique, puis message. */
+    /** Code HTTP exact d'une erreur de lecture (0 si ce n'est pas une erreur HTTP). */
+    private fun httpStatus(e: PlaybackException): Int {
+        var c: Throwable? = e.cause
+        while (c != null) {
+            if (c is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) return c.responseCode
+            c = c.cause
+        }
+        return 0
+    }
+
+    /** Erreur de lecture sans solution de rechange : on dit exactement ce que le serveur a répondu. */
     private fun handlePlayError(error: PlaybackException) {
-        if (retries < 2) {               // coupure réseau : relance automatique
-            retries++
-            showStatus("Reconnexion…")
-            ui.postDelayed({ player.prepare(); player.play() }, 2000)
-        } else {
-            showStatus("« ${current?.name ?: ""} » est indisponible (${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')}).")
+        val code = httpStatus(error)
+        val nom = current?.name ?: ""
+        trace("playError ${error.errorCodeName} http=$code")
+        when {
+            // le serveur refuse : relancer ne ferait que reprendre le créneau du compte
+            code == 403 || code == 456 || code == 512 ->
+                showStatus("« $nom » refusée par le serveur (HTTP $code) : une autre lecture est sans doute en cours sur ton abonnement. Ferme l'appli IPTV de ton téléphone, attends 30 s, puis réessaie.", 14_000)
+            code == 401 ->
+                showStatus("Identifiants refusés par le serveur (HTTP 401) : vérifie tes codes dans Réglages › Mes playlists.", 14_000)
+            code == 404 ->
+                showStatus("Flux introuvable (HTTP 404) : essaie « Format des flux : MPEG-TS » dans les Réglages.", 14_000)
+            code >= 500 ->
+                showStatus("Le serveur du fournisseur répond mal (HTTP $code). Réessaie dans quelques minutes.", 14_000)
+            retries < 2 -> {                 // coupure réseau : relance automatique
+                retries++
+                showStatus("Reconnexion…")
+                ui.postDelayed({ player.prepare(); player.play() }, 2000)
+            }
+            else ->
+                showStatus("« $nom » est indisponible (${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')}).")
         }
     }
 
@@ -1520,7 +1544,8 @@ class MainActivity : AppCompatActivity() {
         if (screen == "player" || (screen == "browse" && mode == LIVE)) {
             if (current != null) {
                 if (current?.kind == LIVE) player.seekToDefaultPosition()   // revient au direct
-                player.prepare()
+                // abonnement à un seul écran : on ne rouvre une connexion que si la lecture est vraiment arrêtée
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
                 player.play()
             }
         }
@@ -1529,7 +1554,9 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         saveProgress()
-        player.pause()
+        // un simple pause laisserait la connexion ouverte : sur un abonnement à un seul écran,
+        // le créneau resterait occupé après la sortie de l'app, et plus rien ne se lancerait ailleurs
+        player.stop()
     }
 
     override fun onDestroy() {
@@ -2361,7 +2388,11 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
-/** Décodeurs : la puce de l'appareil d'abord ; FFmpeg en secours pour le son seulement (AC3, E-AC3, DTS, TrueHD…). */
+/**
+ * Décodeurs : FFmpeg d'abord pour le son (AC3, E-AC3, DTS, TrueHD, MP2…), la puce de l'appareil ensuite.
+ * Sur les boîtiers bas de gamme, la puce annonce savoir lire l'AC3 puis ne sort aucun son : image sans son.
+ * FFmpeg décode en logiciel et sort du PCM, que toutes les télés acceptent.
+ */
 @androidx.media3.common.util.UnstableApi
 class SoleaRenderers(ctx: android.content.Context) : androidx.media3.exoplayer.DefaultRenderersFactory(ctx) {
     override fun buildAudioRenderers(
@@ -2373,6 +2404,6 @@ class SoleaRenderers(ctx: android.content.Context) : androidx.media3.exoplayer.D
     ) {
         super.buildAudioRenderers(context, EXTENSION_RENDERER_MODE_OFF, mediaCodecSelector, enableDecoderFallback,
             audioSink, eventHandler, eventListener, out)
-        out.add(io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
+        out.add(0, io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
     }
 }
