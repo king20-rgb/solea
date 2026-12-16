@@ -26,5 +26,6 @@
 10 retour_liste : ok
    ✓ ouverture d'une catégorie de 100 chaînes en 0.0 s  (list mode=0 cat=IT · Pays 34 n=103 first=Chaîne 34)
 11 categorie_lointaine : ok
+12 defilement_chaines : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
