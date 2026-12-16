@@ -36,5 +36,7 @@
    ✓ retour accueil en 0.0 s  (screen=home)
    ✓ films : pays « FR » reconnu, préfixe « FR - » retiré en 0.0 s  (list mode=1 cat=FR · Nouveautés n=3 first=Mistral (2024))
 14 films_grille : ok
+   ✓ fiche du film en 0.0 s  (screen=detail)
+15 fiche_film : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
