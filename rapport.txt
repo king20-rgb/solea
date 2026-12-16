@@ -44,5 +44,7 @@
 17 film_avance_10s : ok
    ✓ retour fiche en 0.0 s  (screen=detail)
 18 fiche_film_reprendre : ok
+   ✓ retour accueil en 0.0 s  (screen=home)
+19 accueil_apres_film : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
