@@ -42,5 +42,7 @@
 16 lecture_film : ok
    ✓ film : image vidéo visible (vert 23 %, noir 0 %, 62 teintes)
 17 film_avance_10s : ok
+   ✓ retour fiche en 0.0 s  (screen=detail)
+18 fiche_film_reprendre : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
