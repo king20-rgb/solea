@@ -27,5 +27,11 @@
    ✓ ouverture d'une catégorie de 100 chaînes en 0.0 s  (list mode=0 cat=IT · Pays 34 n=103 first=Chaîne 34)
 11 categorie_lointaine : ok
 12 defilement_chaines : ok
+   🎞 Total frames rendered: 1785
+   🎞 Janky frames: 821 (45.99%)
+   🎞 50th percentile: 13ms
+   🎞 90th percentile: 34ms
+   ✓ ◀ ramène à la catégorie en cours en 0.0 s  (catFocus=IT · Pays 34)
+13 retour_categories : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
