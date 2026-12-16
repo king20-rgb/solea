@@ -11,5 +11,8 @@
    ✓ liste des chaînes chargée en 0.0 s  (list mode=0 cat=FR · Généralistes n=3 first=Azur 1)
    ✓ noms nettoyés (« FR| AZUR 1 ᴴᴰ » → « Azur 1 ») en 0.0 s  (list mode=0 cat=FR · Généralistes n=3 first=Azur 1)
 05 direct_liste : ok
+   ✓ aperçu lancé en 0.0 s  (play kind=0 name=Azur 1)
+   ✓ vidéo de l'aperçu prête en 0.0 s  (ready)
+06 direct_apercu : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
