@@ -67,5 +67,10 @@
    ↳ dernières traces : screen=home ‖ grid=Mon compte ‖ screen=grid ‖ screen=home ‖ screen=browse ‖ list mode=0 cat=FR · Généralistes n=3 first=Azur 1
 27 guide_tv_grille : ok
 28 guide_tv_navigation : ok
+   ⚠ replay d'un programme passé : rien après 8 s
+   ↳ dernières traces : screen=home ‖ screen=browse ‖ list mode=0 cat=FR · Généralistes n=3 first=Azur 1 ‖ catFocus=FR · Généralistes ‖ focusCat cat=FR · Généralistes ok=true ‖ list mode=0 cat=FR · Généralistes n=3 first=Azur 1
+   ⚠ replay prêt à la lecture : rien après 30 s
+   ↳ dernières traces : screen=home ‖ screen=browse ‖ list mode=0 cat=FR · Généralistes n=3 first=Azur 1 ‖ catFocus=FR · Généralistes ‖ focusCat cat=FR · Généralistes ok=true ‖ list mode=0 cat=FR · Généralistes n=3 first=Azur 1
+29 replay : ok
 
-PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s | guide TV en grille : rien après 20 s
+PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s | guide TV en grille : rien après 20 s | replay d'un programme passé : rien après 8 s | replay prêt à la lecture : rien après 30 s
