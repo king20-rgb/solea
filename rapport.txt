@@ -57,5 +57,7 @@
    ✓ épisode de série : image vidéo visible (vert 23 %, noir 0 %, 59 teintes)
    ✓ retour accueil en 0.0 s  (screen=home)
 24 recherche_dialogue : ok
+   ✓ recherche dans tout le catalogue en 0.7 s  (search les chaînes n=1)
+25 recherche_resultats : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
