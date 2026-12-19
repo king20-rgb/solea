@@ -240,14 +240,41 @@ class MainActivity : AppCompatActivity() {
         name.replace(Regex("(?i)\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264|x265|vf|vostfr|multi|fr)\\b"), " ")
             .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().lowercase()
 
-    /** Une version plus légère (sans 4K ni HEVC) du même film, si le catalogue en propose une. */
-    private fun alternativeVersion(c: Item): Item? {
-        val heavy = Regex("(?i)4k|uhd|hevc|h265|x265").containsMatchIn(c.name)
-        if (!heavy) return null
-        val base = baseTitle(c.name)
-        return mList(MOVIE).firstOrNull {
-            it.id != c.id && baseTitle(it.name) == base && !Regex("(?i)4k|uhd|hevc|h265|x265").containsMatchIn(it.name)
+    /** Mention de langue d'un titre (VF, VOSTFR, MULTI…), vide s'il n'y en a pas. */
+    private fun langTag(name: String): String {
+        val n = name.uppercase()
+        return when {
+            Regex("\\bVOSTFR\\b|\\bVOST\\b").containsMatchIn(n) -> "vostfr"
+            Regex("\\bMULTI\\b").containsMatchIn(n) -> "multi"
+            Regex("\\bVFF?\\b|\\bTRUEFRENCH\\b|\\bFRENCH\\b").containsMatchIn(n) -> "vf"
+            Regex("\\bVOSTA\\b|\\bVO\\b").containsMatchIn(n) -> "vo"
+            else -> ""
         }
+    }
+
+    /**
+     * La version de rechange doit se regarder dans la même langue que celle qu'on avait lancée :
+     * jamais de bascule d'une VF vers une VOSTFR. MULTI contient le français, il convient donc aussi.
+     */
+    private fun sameLang(courant: String, autre: String) = when (courant) {
+        "" -> autre == "" || autre == "vf" || autre == "multi"
+        "vf" -> autre == "vf" || autre == "multi" || autre == ""
+        "multi" -> autre == "multi" || autre == "vf"
+        else -> autre == courant || autre == "multi"
+    }
+
+    /** Une version plus légère (sans 4K ni HEVC) du même film, dans la même langue, si le catalogue en propose une. */
+    private fun alternativeVersion(c: Item): Item? {
+        val heavyRx2 = Regex("(?i)4k|uhd|hevc|h265|x265")
+        if (!heavyRx2.containsMatchIn(c.name)) return null
+        val base = baseTitle(c.name)
+        val lang = langTag(c.name)
+        val memeFilm = mList(MOVIE).filter {
+            it.id != c.id && baseTitle(it.name) == base && !heavyRx2.containsMatchIn(it.name)
+        }
+        // d'abord la même mention de langue au mot près, sinon une version compatible, sinon rien
+        return memeFilm.firstOrNull { langTag(it.name) == lang }
+            ?: memeFilm.firstOrNull { sameLang(lang, langTag(it.name)) }
     }
 
     /** La même chaîne en version normale (« Ligue 1+ 4K » → « Ligue 1+ 01 »), si la playlist en propose une. */
@@ -269,7 +296,11 @@ class MainActivity : AppCompatActivity() {
         val season = se.groupValues[1].toInt()
         val num = se.groupValues[2].toInt()
         val base = baseTitle(c.group)
-        val alt = mList(SERIES).firstOrNull { baseTitle(it.name) == base && !heavy.containsMatchIn(it.name) } ?: return null
+        val lang = langTag(c.group)
+        val memeSerie = mList(SERIES).filter { baseTitle(it.name) == base && !heavy.containsMatchIn(it.name) }
+        // même règle que pour les films : on reste dans la langue de la version regardée
+        val alt = memeSerie.firstOrNull { langTag(it.name) == lang }
+            ?: memeSerie.firstOrNull { sameLang(lang, langTag(it.name)) } ?: return null
         val (_, eps) = x.seriesInfo(alt.id)
         val ep = eps[season]?.firstOrNull { it.num == num } ?: return null
         return epItem(alt, ep)
