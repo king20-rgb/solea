@@ -558,7 +558,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (state == Player.STATE_ENDED && current?.kind != LIVE) {
                     current?.let { prefs.edit().remove("pos:${it.url}").apply() }
-                    if (screen == "player") back()
+                    // série : on enchaîne tout seul sur l'épisode suivant
+                    if (!playNextEpisode() && screen == "player") back()
                 }
             }
         })
@@ -1337,6 +1338,53 @@ class MainActivity : AppCompatActivity() {
         MOVIE, "ep${e.id}", "${s.name} · S${e.season} E${e.num}", e.image.ifEmpty { s.logo }, s.name, e.url
     )
 
+    // ---- Épisode suivant : ne pas subir deux minutes de générique ----
+    private var epSeries: Item? = null                        // la série dont on lit un épisode
+    private var epAll: Map<Int, List<Episode>> = emptyMap()    // ses saisons, gardées pour l'enchaînement
+    private var nextEp: Item? = null                           // épisode suivant proposé à l'écran
+
+    /** L'épisode qui suit celui en cours : le suivant de la saison, sinon le premier de la saison d'après. */
+    private fun followingEpisode(c: Item): Item? {
+        val s = epSeries ?: return null
+        val m = Regex("S(\\d+) E(\\d+)").find(c.name) ?: return null
+        val season = m.groupValues[1].toInt()
+        val num = m.groupValues[2].toInt()
+        val suite = epAll[season].orEmpty().filter { it.num > num }.minByOrNull { it.num }
+            ?: epAll.keys.filter { it > season }.minOrNull()?.let { epAll[it]?.minByOrNull { e -> e.num } }
+            ?: return null
+        return epItem(s, suite)
+    }
+
+    /** Lance l'épisode suivant. Faux s'il n'y en a pas. */
+    private fun playNextEpisode(): Boolean {
+        val c = current ?: return false
+        val n = nextEp ?: followingEpisode(c) ?: return false
+        nextEp = null
+        status.visibility = View.GONE
+        trace("nextEpisode ${n.name}")
+        play(n)
+        return true
+    }
+
+    /** Pendant la fin d'un épisode, on propose le suivant au lieu de laisser défiler le générique. */
+    private val endTick = object : Runnable {
+        override fun run() {
+            val c = current
+            if (c == null || c.kind != MOVIE || !c.id.startsWith("ep")) return
+            val d = player.duration
+            val reste = if (d > 0) d - player.currentPosition else Long.MAX_VALUE
+            if (reste in 1..75_000) {
+                if (nextEp == null) followingEpisode(c)?.let {
+                    nextEp = it
+                    showStatus("Épisode suivant : ${it.name.substringAfterLast('·').trim()} — appuie sur OK", 0)
+                }
+            } else if (reste > 75_000) {
+                nextEp = null
+            }
+            ui.postDelayed(this, 5_000)
+        }
+    }
+
     /** Premier épisode pas encore terminé de la saison affichée. */
     private fun nextEpisode(): Episode? {
         val eps = seasons[curSeason] ?: return null
@@ -1388,6 +1436,14 @@ class MainActivity : AppCompatActivity() {
             trace("autoQuality pre ${item0.name} -> ${it.name}")
             showStatus("${item0.name} ne passe pas sur cet appareil : ${it.name}.", 5_000)
         } ?: item0
+        // on garde la série ouverte sous la main, pour pouvoir enchaîner sans repasser par la fiche
+        if (item.kind == MOVIE && item.id.startsWith("ep")) {
+            val d = detail
+            if (d != null && seasons.isNotEmpty() && d.name == item.group) { epSeries = d; epAll = seasons }
+        }
+        nextEp = null
+        ui.removeCallbacks(endTick)
+        if (item.kind == MOVIE && item.id.startsWith("ep")) ui.postDelayed(endTick, 5_000)
         current = item
         stalls = 0
         droppedFrames = 0
@@ -1672,7 +1728,9 @@ class MainActivity : AppCompatActivity() {
                     if (player.isPlaying) player.pause() else player.play()
                     showOsd(); return true
                 }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> { if (!playNextEpisode()) showOsd(); return true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (nextEp != null) { playNextEpisode(); return true }
                     if (vod) { if (player.isPlaying) player.pause() else player.play() }
                     showOsd(); return true
                 }
