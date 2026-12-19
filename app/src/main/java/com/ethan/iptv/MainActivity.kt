@@ -158,6 +158,83 @@ class MainActivity : AppCompatActivity() {
 
     private var decodeFallbacks = 0
 
+    // ---- Qualité automatique : la box n'arrive pas à suivre la 4K, on bascule en HD toute seule ----
+    private var stalls = 0            // nombre de recharges apr\u00e8s que l'image a d\u00e9marr\u00e9
+    private var droppedFrames = 0     // images perdues par le d\u00e9codeur
+    private var everReady = false     // la lecture a-t-elle vraiment commenc\u00e9 une fois
+    private var downgraded = false    // on ne bascule qu'une seule fois par cha\u00eene
+
+    private val heavyRx = Regex("(?i)\\b(4k|uhd|8k|hevc|h265|x265)\\b")
+
+    /** L'appareil sait-il vraiment décoder de la 4K ? (déclaré par la puce, pas toujours fiable) */
+    private val can4k: Boolean by lazy {
+        try {
+            android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                !info.isEncoder && info.supportedTypes.any { t ->
+                    (t.equals("video/hevc", true) || t.equals("video/avc", true)) &&
+                        info.getCapabilitiesForType(t).videoCapabilities?.isSizeSupported(3840, 2160) == true
+                }
+            }
+        } catch (e: Exception) { true }
+    }
+
+    /** Nom de la chaîne sans sa mention de qualité : sert de mémoire (« TF1 4K » et « TF1 UHD » comptent pour « TF1 »). */
+    private fun heavyKey(name: String) =
+        heavyRx.replace(name, " ").replace(Regex("\\s+"), " ").trim().lowercase()
+
+    /** Les chaînes dont la version lourde a déjà saturé cet appareil. */
+    private fun heavyKO(): MutableSet<String> =
+        HashSet(prefs.getStringSet("heavyKO", emptySet()) ?: emptySet())
+
+    private fun rememberHeavyKO(name: String) {
+        val s = heavyKO(); s += heavyKey(name)
+        prefs.edit().putStringSet("heavyKO", s).apply()
+    }
+
+    /** La bascule automatique est-elle active ? (réglable) */
+    private fun autoQuality() = prefs.getBoolean("autoQuality", true)
+
+    /**
+     * Avant même de lancer : si la chaîne demandée est lourde et qu'on sait que ça ne passera pas
+     * (puce incapable, ou cette chaîne a déjà saturé ici), on prend directement la version normale.
+     */
+    private fun preferLighter(item: Item): Item? {
+        if (!autoQuality()) return null
+        if (!heavyRx.containsMatchIn(item.name)) return null
+        if (can4k && heavyKey(item.name) !in heavyKO()) return null
+        // chaînes et films : on connaît déjà la version plus légère sans appel réseau
+        return if (item.kind == LIVE) lighterLive(item)
+               else if (item.kind == MOVIE && !item.id.startsWith("ep")) alternativeVersion(item)
+               else null
+    }
+
+    /** La lecture patine (recharges à répétition ou images perdues) : on passe en version normale. */
+    private fun downgradeIfStruggling() {
+        if (!autoQuality() || downgraded) return
+        val c = current ?: return
+        if (!heavyRx.containsMatchIn(c.name) && !heavyRx.containsMatchIn(c.group)) return
+        if (stalls < 3 && droppedFrames < 240) return
+        downgraded = true
+        trace("autoQuality stalls=$stalls dropped=$droppedFrames")
+        when {
+            c.kind == LIVE -> lighterLive(c)?.let { switchLighter(c, it) }
+            c.kind == MOVIE && !c.id.startsWith("ep") -> alternativeVersion(c)?.let { switchLighter(c, it) }
+            // épisode de série : retrouver la version légère demande un appel réseau, hors écran
+            c.kind == MOVIE -> thread {
+                val alt = try { lighterEpisode(c) } catch (e: Exception) { null }
+                runOnUiThread { if (current == c && alt != null) switchLighter(c, alt) }
+            }
+        }
+    }
+
+    /** Bascule effective vers la version plus légère, et on s'en souvient pour la prochaine fois. */
+    private fun switchLighter(from: Item, alt: Item) {
+        rememberHeavyKO(from.name)
+        trace("autoQuality -> ${alt.name}")
+        showStatus("Cet appareil ne suit pas en 4K : passage en ${alt.name}.", 6_000)
+        play(alt)
+    }
+
     /** Nom d'un film sans ses mentions de qualité, pour retrouver les autres versions du même film. */
     private fun baseTitle(name: String): String =
         name.replace(Regex("(?i)\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264|x265|vf|vostfr|multi|fr)\\b"), " ")
@@ -222,6 +299,14 @@ class MainActivity : AppCompatActivity() {
         val nom = current?.name ?: ""
         trace("playError ${error.errorCodeName} http=$code")
         when {
+            (code == 403 || code == 401) && !uaSwapped && current != null -> {
+                // le serveur refuse peut-être la signature VLC sur les flux : on retente sous notre propre nom
+                uaSwapped = true
+                httpFactory.setUserAgent(if (streamUa() == Net.UA) Net.UA_SOLEA else Net.UA)
+                trace("uaRetry")
+                showStatus("Nouvelle tentative…", 0)
+                ui.postDelayed({ current?.let { play(it) } }, 1_200)
+            }
             // le serveur refuse : relancer ne ferait que reprendre le créneau du compte
             code == 403 || code == 456 || code == 512 ->
                 showStatus("« $nom » refusée par le serveur (HTTP $code) : une autre lecture est sans doute en cours sur ton abonnement. Ferme l'appli IPTV de ton téléphone, attends 30 s, puis réessaie.", 14_000)
@@ -356,9 +441,40 @@ class MainActivity : AppCompatActivity() {
         if (profiles.isEmpty()) editProfile(null) else use(active)
     }
 
+    // ---- Format d'image : toutes les télés ne sont pas au même format, le choix est conservé ----
+    private fun aspectMode() = when (prefs.getString("aspect", "fit")) {
+        "zoom" -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        "fill" -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
+        else -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
+
+    private fun aspectLabel() = when (prefs.getString("aspect", "fit")) {
+        "zoom" -> "Plein écran (recadré)"
+        "fill" -> "Étiré à l'écran"
+        else -> "Original (bandes noires possibles)"
+    }
+
+    /** Applique le format choisi aux deux lecteurs, celui de l'aperçu et celui du plein écran. */
+    private fun applyAspect() {
+        val m = aspectMode()
+        fullView.resizeMode = m
+        previewView.resizeMode = m
+    }
+
+    private fun setAspect(v: String) {
+        prefs.edit().putString("aspect", v).apply()
+        applyAspect()
+    }
+
+    /** Signature envoyée aux flux : VLC par défaut, ou la nôtre si l'utilisateur la préfère. */
+    private fun streamUa() = if (prefs.getBoolean("uaSolea", false)) Net.UA_SOLEA else Net.UA
+    private lateinit var httpFactory: DefaultHttpDataSource.Factory
+    private var uaSwapped = false
+
     private fun setupPlayer() {
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(Net.UA)
+            .setUserAgent(streamUa())
+            .also { httpFactory = it }
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
@@ -375,6 +491,17 @@ class MainActivity : AppCompatActivity() {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setMaxVideoBitrate(Int.MAX_VALUE).build()
         previewView.player = player
+        applyAspect()
+        // images perdues : signe que la puce n'arrive pas à suivre (saccades sans erreur)
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onDroppedVideoFrames(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                dropped: Int, elapsedMs: Long
+            ) {
+                droppedFrames += dropped
+                downgradeIfStruggling()
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 trace("playerError ${error.errorCodeName}")
@@ -421,8 +548,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_BUFFERING) showStatus("Chargement…", 0)
-                if (state == Player.STATE_READY) { status.visibility = View.GONE; ui.removeCallbacks(watchdog); trace("ready") }
+                if (state == Player.STATE_BUFFERING) {
+                    showStatus("Chargement…", 0)
+                    // recharger une fois est normal ; y revenir sans cesse veut dire que l'appareil ne suit pas
+                    if (everReady) { stalls++; downgradeIfStruggling() }
+                }
+                if (state == Player.STATE_READY) {
+                    status.visibility = View.GONE; ui.removeCallbacks(watchdog); everReady = true; trace("ready")
+                }
                 if (state == Player.STATE_ENDED && current?.kind != LIVE) {
                     current?.let { prefs.edit().remove("pos:${it.url}").apply() }
                     if (screen == "player") back()
@@ -1248,9 +1381,18 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putLong("pos:${c.url}", player.currentPosition).putLong("dur:${c.url}", d).apply()
     }
 
-    private fun play(item: Item, start: Long = -1L) {
+    private fun play(item0: Item, start: Long = -1L) {
         saveProgress()
+        // version trop lourde pour cet appareil : on prend la normale sans rien demander
+        val item = preferLighter(item0)?.also {
+            trace("autoQuality pre ${item0.name} -> ${it.name}")
+            showStatus("${item0.name} ne passe pas sur cet appareil : ${it.name}.", 5_000)
+        } ?: item0
         current = item
+        stalls = 0
+        droppedFrames = 0
+        everReady = false
+        downgraded = false
         retries = 0
         altTried = false
         decodeFallbacks = 0
@@ -1301,6 +1443,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun goFull() {
+        applyAspect()
         val c = current
         val ext = prefs.getString("player", "internal") ?: "internal"
         if (c != null && ext != "internal") {
@@ -1696,6 +1839,8 @@ class MainActivity : AppCompatActivity() {
             val resume = prefs.getBoolean("resume", true)
             val auto = prefs.getBoolean("autostart", false)
             val ts = prefs.getBoolean("forceTs", false)
+            val autoQ = autoQuality()
+            val uaS = prefs.getBoolean("uaSolea", false)
             val byName = prefs.getString("sort", "num") == "name"
             listOf(
                 Row(R.drawable.ic_list, "Mes playlists", "${profiles.size} enregistrée(s) · ${profiles[active].name}") { playlistsScreen() },
@@ -1715,6 +1860,18 @@ class MainActivity : AppCompatActivity() {
                 Row(R.drawable.ic_moon, "Minuteur de veille", sleepLabel()) { sleepMenu() },
                 Row(R.drawable.ic_film, "Format des flux", if (ts) "MPEG-TS" else "HLS (recommandé)") {
                     prefs.edit().putBoolean("forceTs", !ts).apply(); use(active)
+                },
+                Row(R.drawable.ic_live, "Format d'image", aspectLabel()) {
+                    setAspect(when (prefs.getString("aspect", "fit")) { "fit" -> "zoom"; "zoom" -> "fill"; else -> "fit" })
+                    refreshGrid()
+                },
+                Row(R.drawable.ic_play, "Qualité automatique",
+                    if (autoQ) "Passe en HD si la 4K ne suit pas" else "Toujours la qualité demandée", autoQ) {
+                    prefs.edit().putBoolean("autoQuality", !autoQ).apply(); refreshGrid()
+                },
+                Row(R.drawable.ic_globe, "Signature de l'application",
+                    if (uaS) "Soléa" else "VLC (par défaut)", uaS) {
+                    prefs.edit().putBoolean("uaSolea", !uaS).apply(); uaSwapped = false; refreshGrid()
                 },
                 Row(R.drawable.ic_guide, "Lien du guide TV (XMLTV)", profiles[active].epg.ifEmpty { "Automatique" }) {
                     askText("Lien du guide TV (XMLTV, .xml ou .xml.gz)", profiles[active].epg, "Automatique" to "") {
@@ -2024,10 +2181,11 @@ class MainActivity : AppCompatActivity() {
         if (vids.size > 1) section("Qualité vidéo", listOf(Triple("Auto", auto, {
             player.trackSelectionParameters = params.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
         })) + vids.map { Triple(it.first, !auto && it.second, it.third) })
-        val zoom = fullView.resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        val asp = prefs.getString("aspect", "fit")
         section("Format d'image", listOf(
-            Triple("Original", !zoom, { fullView.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT }),
-            Triple("Plein écran", zoom, { fullView.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM })
+            Triple("Original", asp == "fit", { setAspect("fit") }),
+            Triple("Plein écran", asp == "zoom", { setAspect("zoom") }),
+            Triple("Étiré à l'écran", asp == "fill", { setAspect("fill") })
         ))
         val mins = listOf(0, 15, 30, 60, 90, 120)
         val left = if (sleepUntil > System.currentTimeMillis()) ((sleepUntil - System.currentTimeMillis()) / 60_000 + 1).toInt() else 0

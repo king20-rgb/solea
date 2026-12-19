@@ -11,6 +11,8 @@ import java.util.zip.GZIPInputStream
 
 object Net {
     const val UA = "VLC/3.0.20 LibVLC/3.0.20"
+    /** Notre propre signature. Certains fournisseurs filtrent VLC sur les flux ; Soléa s'annonce alors sous son nom. */
+    const val UA_SOLEA = "Solea/1.0 (Linux; Android) ExoPlayerLib/1.7.1"
 
     /** Ouvre une URL en suivant les redirections (y compris http → https) et décompresse le .gz. */
     fun open(address: String): InputStream {
