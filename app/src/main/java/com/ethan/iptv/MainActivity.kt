@@ -263,6 +263,28 @@ class MainActivity : AppCompatActivity() {
         else -> autre == courant || autre == "multi"
     }
 
+    /** Qualité d'une chaîne, hors 4K : « TF1 HD » vaut mieux que « TF1 » tout court. */
+    private fun liveRank(name: String): Int {
+        val n = name.uppercase()
+        return when {
+            Regex("\\bFHD\\b|\\b1080P?\\b").containsMatchIn(n) -> 4
+            Regex("\\bHD\\b|\\b720P?\\b").containsMatchIn(n) -> 3
+            Regex("\\bSD\\b").containsMatchIn(n) -> 1
+            else -> 2
+        }
+    }
+
+    /** Qualité d'une version, hors 4K : plus c'est haut, mieux c'est. Sans mention, on suppose du 1080p. */
+    private fun vodRank(name: String): Int {
+        val n = name.uppercase()
+        return when {
+            Regex("\\bFHD\\b|\\b1080P?\\b|\\bFULL ?HD\\b").containsMatchIn(n) -> 4
+            Regex("\\bHD\\b|\\b720P?\\b").containsMatchIn(n) -> 2
+            Regex("\\bSD\\b|\\b480P?\\b|\\bCAM\\b").containsMatchIn(n) -> 1
+            else -> 3
+        }
+    }
+
     /** Une version plus légère (sans 4K ni HEVC) du même film, dans la même langue, si le catalogue en propose une. */
     private fun alternativeVersion(c: Item): Item? {
         val heavyRx2 = Regex("(?i)4k|uhd|hevc|h265|x265")
@@ -272,9 +294,9 @@ class MainActivity : AppCompatActivity() {
         val memeFilm = mList(MOVIE).filter {
             it.id != c.id && baseTitle(it.name) == base && !heavyRx2.containsMatchIn(it.name)
         }
-        // d'abord la même mention de langue au mot près, sinon une version compatible, sinon rien
-        return memeFilm.firstOrNull { langTag(it.name) == lang }
-            ?: memeFilm.firstOrNull { sameLang(lang, langTag(it.name)) }
+        // même langue d'abord, et parmi elles la meilleure qualité restante (1080p avant HD avant SD)
+        return memeFilm.filter { langTag(it.name) == lang }.maxByOrNull { vodRank(it.name) }
+            ?: memeFilm.filter { sameLang(lang, langTag(it.name)) }.maxByOrNull { vodRank(it.name) }
     }
 
     /** La même chaîne en version normale (« Ligue 1+ 4K » → « Ligue 1+ 01 »), si la playlist en propose une. */
@@ -282,9 +304,10 @@ class MainActivity : AppCompatActivity() {
         val heavy = Regex("(?i)\\s*(4k|uhd|hevc|h265|x265)\\b\\s*")
         if (!heavy.containsMatchIn(c.name)) return null
         val base = c.name.replace(heavy, " ").replace(Regex("\\s+"), " ").trim()
-        return live.firstOrNull {
+        // la meilleure des versions restantes : « TF1 HD » plutôt que « TF1 » tout court
+        return live.filter {
             it.id != c.id && it.group == c.group && !heavy.containsMatchIn(it.name) && it.name.startsWith(base, ignoreCase = true)
-        }
+        }.maxByOrNull { liveRank(it.name) }
     }
 
     /** Le même épisode dans une version plus légère (sans 4K ni HEVC) de la série, si le catalogue en propose une. */
@@ -299,8 +322,8 @@ class MainActivity : AppCompatActivity() {
         val lang = langTag(c.group)
         val memeSerie = mList(SERIES).filter { baseTitle(it.name) == base && !heavy.containsMatchIn(it.name) }
         // même règle que pour les films : on reste dans la langue de la version regardée
-        val alt = memeSerie.firstOrNull { langTag(it.name) == lang }
-            ?: memeSerie.firstOrNull { sameLang(lang, langTag(it.name)) } ?: return null
+        val alt = memeSerie.filter { langTag(it.name) == lang }.maxByOrNull { vodRank(it.name) }
+            ?: memeSerie.filter { sameLang(lang, langTag(it.name)) }.maxByOrNull { vodRank(it.name) } ?: return null
         val (_, eps) = x.seriesInfo(alt.id)
         val ep = eps[season]?.firstOrNull { it.num == num } ?: return null
         return epItem(alt, ep)
