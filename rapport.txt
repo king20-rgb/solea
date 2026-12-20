@@ -16,5 +16,8 @@
 06 direct_apercu : ok
    ✓ plein écran en 0.0 s  (screen=player)
 07 lecteur_direct : ok
+   ✓ zapping chaîne suivante en 0.0 s  (play kind=0 name=Horizon)
+   ✓ chaîne suivante prête en 0.1 s  (ready)
+08 lecteur_zapping : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
