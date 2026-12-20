@@ -622,6 +622,7 @@ class MainActivity : AppCompatActivity() {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setMaxVideoBitrate(Int.MAX_VALUE).build()
         previewView.player = player
+        immersive()
         applyAspect()
         applySubStyle()
         ui.postDelayed(reminderTick, 30_000)
@@ -701,6 +702,24 @@ class MainActivity : AppCompatActivity() {
     // ======================= Navigation entre écrans =======================
 
     /** Journal des étapes clés (lu par les tests automatiques, invisible pour l'utilisateur). */
+    /**
+     * Vrai plein écran : certaines box affichent en permanence la barre de navigation Android
+     * par-dessus l'application. On la masque, elle revient d'un geste ou d'un appui si besoin.
+     */
+    private fun immersive() {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) immersive()
+    }
+
     private fun trace(msg: String) = Log.i("SoleaTest", msg)
 
     private fun show(name: String, push: Boolean = true) {
@@ -1470,10 +1489,19 @@ class MainActivity : AppCompatActivity() {
         bd.load(bigImage(u)) {
             crossfade(true)
             listener(onSuccess = { _, result ->
-                if (result.drawable.intrinsicWidth in 1 until 700) {
-                    // trop petite pour un écran de télé : voile adouci plutôt que pixels visibles
-                    bd.load(bigImage(u)) { size(64, 36); crossfade(false) }
+                // une image de 400 px étirée sur 1920 ne peut pas être nette : on la montre
+                // à sa taille réelle, calée à droite sur le fond dégradé, plutôt que floue en plein écran
+                val lp = bd.layoutParams as? FrameLayout.LayoutParams ?: return@listener
+                val large = result.drawable.intrinsicWidth
+                val ecran = resources.displayMetrics.widthPixels
+                if (large in 1 until ecran * 6 / 10) {
+                    lp.width = large
+                    lp.gravity = android.view.Gravity.END
+                } else {
+                    lp.width = FrameLayout.LayoutParams.MATCH_PARENT
+                    lp.gravity = android.view.Gravity.NO_GRAVITY
                 }
+                bd.layoutParams = lp
             })
         }
     }
