@@ -3,5 +3,10 @@
 01 connexion : ok
 02 connexion_focus_bouton : ok
 03 chargement : ok
+   ✓ connexion + accueil en 2.5 s  (screen=home)
+   ✓ aucune catégorie adulte affichée en 0.0 s  (cats live=299 adult=false)
+   ⚠ classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
+   ↳ dernières traces : screen=login ‖ screen=loading ‖ rubrics=Généralistes:3,Info:2,Sport:3,Matchs & événements:1,Cinéma & séries:2,Enfants:2 ‖ cats live=299 adult=false ‖ screen=home
+04 accueil : ok
 
-PROBLÈMES : aucun
+PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
