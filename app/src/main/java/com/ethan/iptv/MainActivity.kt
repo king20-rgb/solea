@@ -520,6 +520,83 @@ class MainActivity : AppCompatActivity() {
         applyAspect()
     }
 
+    // ---- Apparence des sous-titres : lisibles depuis le canapé, et selon le goût de chacun ----
+    private fun applySubStyle() {
+        val taille = when (prefs.getString("subSize", "n")) {
+            "s" -> 0.055f; "l" -> 0.090f; "xl" -> 0.110f; else -> 0.070f
+        }
+        val encre = if (prefs.getString("subColor", "w") == "y") 0xFFFFE082.toInt() else android.graphics.Color.WHITE
+        val fond = prefs.getString("subBg", "shadow")
+        val style = androidx.media3.ui.CaptionStyleCompat(
+            encre,
+            if (fond == "box") 0xCC000000.toInt() else android.graphics.Color.TRANSPARENT,
+            android.graphics.Color.TRANSPARENT,
+            if (fond == "box") androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE
+            else androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            android.graphics.Color.BLACK, null
+        )
+        listOf(fullView.subtitleView, previewView.subtitleView).forEach {
+            it?.setApplyEmbeddedStyles(false)
+            it?.setStyle(style)
+            it?.setFractionalTextSize(taille)
+        }
+    }
+
+    private fun setSub(cle: String, valeur: String) {
+        prefs.edit().putString(cle, valeur).apply()
+        applySubStyle()
+    }
+
+    // ---- Rappels du guide : être prévenu quand une émission repérée commence ----
+    private fun reminderKey(c: Item, p: Prog) = "${c.favKey}|${p.start}|${p.title}"
+    private fun reminders(): MutableSet<String> =
+        HashSet(prefs.getStringSet("reminders", emptySet()) ?: emptySet())
+
+    private fun hasReminder(c: Item, p: Prog) = reminderKey(c, p) in reminders()
+
+    private fun toggleReminder(c: Item, p: Prog) {
+        val s = reminders()
+        val k = reminderKey(c, p)
+        if (s.remove(k)) toast("Rappel retiré")
+        else { s += k; toast("Rappel posé : « ${p.title} » à ${hhmm.format(Date(p.start))} sur ${c.name}") }
+        prefs.edit().putStringSet("reminders", s).apply()
+        epgRows.adapter?.notifyDataSetChanged()
+    }
+
+    /** Vérifié toutes les 30 secondes tant que l'app est ouverte. */
+    private val reminderTick = object : Runnable {
+        override fun run() {
+            checkReminders()
+            ui.postDelayed(this, 30_000)
+        }
+    }
+
+    private fun checkReminders() {
+        val s = reminders()
+        if (s.isEmpty()) return
+        val now = System.currentTimeMillis()
+        var change = false
+        for (k in s.toList()) {
+            val p = k.split("|")
+            val debut = p.getOrNull(1)?.toLongOrNull()
+            if (p.size < 3 || debut == null || now > debut + 600_000) { s.remove(k); change = true; continue }
+            if (now >= debut - 30_000) {
+                s.remove(k); change = true
+                fireReminder(p[0], p[2])
+            }
+        }
+        if (change) prefs.edit().putStringSet("reminders", s).apply()
+    }
+
+    private fun fireReminder(favKey: String, titre: String) {
+        val c = live.firstOrNull { it.favKey == favKey } ?: return
+        trace("reminder ${c.name} $titre")
+        val auto = prefs.getBoolean("reminderAuto", true)
+        if (!auto) { toast("« $titre » commence sur ${c.name}"); return }
+        toast("« $titre » commence sur ${c.name} — on y va")
+        ui.postDelayed({ play(c); goFull() }, 6_000)
+    }
+
     /** Signature envoyée aux flux : VLC par défaut, ou la nôtre si l'utilisateur la préfère. */
     private fun streamUa() = if (prefs.getBoolean("uaSolea", false)) Net.UA_SOLEA else Net.UA
     private lateinit var httpFactory: DefaultHttpDataSource.Factory
@@ -546,6 +623,8 @@ class MainActivity : AppCompatActivity() {
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setMaxVideoBitrate(Int.MAX_VALUE).build()
         previewView.player = player
         applyAspect()
+        applySubStyle()
+        ui.postDelayed(reminderTick, 30_000)
         // images perdues : signe que la puce n'arrive pas à suivre (saccades sans erreur)
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onDroppedVideoFrames(
@@ -1976,6 +2055,7 @@ class MainActivity : AppCompatActivity() {
             val ts = prefs.getBoolean("forceTs", false)
             val autoQ = autoQuality()
             val uaS = prefs.getBoolean("uaSolea", false)
+            val rapAuto = prefs.getBoolean("reminderAuto", true)
             val byName = prefs.getString("sort", "num") == "name"
             listOf(
                 Row(R.drawable.ic_list, "Mes playlists", "${profiles.size} enregistrée(s) · ${profiles[active].name}") { playlistsScreen() },
@@ -2003,6 +2083,10 @@ class MainActivity : AppCompatActivity() {
                 Row(R.drawable.ic_play, "Qualité automatique",
                     if (autoQ) "Passe en HD si la 4K ne suit pas" else "Toujours la qualité demandée", autoQ) {
                     prefs.edit().putBoolean("autoQuality", !autoQ).apply(); refreshGrid()
+                },
+                Row(R.drawable.ic_guide, "Rappels du guide",
+                    if (rapAuto) "Prévenir et basculer sur la chaîne" else "Prévenir seulement", rapAuto) {
+                    prefs.edit().putBoolean("reminderAuto", !rapAuto).apply(); refreshGrid()
                 },
                 Row(R.drawable.ic_globe, "Signature de l'application",
                     if (uaS) "Soléa" else "VLC (par défaut)", uaS) {
@@ -2214,7 +2298,8 @@ class MainActivity : AppCompatActivity() {
                 val isNow = p.start <= now && now < p.stop
                 val replay = c.archive > 0 && p.stop <= now && now - p.start < c.archive * 86_400_000L && xt != null
                 val cell = TextView(this@MainActivity).apply {
-                    text = (if (replay) "⟲ " else "") + "${p.title}\n${hhmm.format(Date(p.start))} – ${hhmm.format(Date(p.stop))}"
+                    text = (if (replay) "⟲ " else if (p.start > now && hasReminder(c, p)) "🔔 " else "") +
+                        "${p.title}\n${hhmm.format(Date(p.start))} – ${hhmm.format(Date(p.stop))}"
                     maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                     setTextColor(col(R.color.ink)); textSize = 12f
                     typeface = androidx.core.content.res.ResourcesCompat.getFont(this@MainActivity, R.font.instrument_semibold)
@@ -2227,7 +2312,7 @@ class MainActivity : AppCompatActivity() {
                             replay -> playReplay(c, p)
                             isNow -> { play(c); goFull() }
                             p.stop <= now -> toast("Pas de replay pour ce programme")
-                            else -> toast("« ${p.title} » commence à ${hhmm.format(Date(p.start))}")
+                            else -> toggleReminder(c, p)
                         }
                     }
                 }
@@ -2311,6 +2396,27 @@ class MainActivity : AppCompatActivity() {
         section("Sous-titres", listOf(Triple("Désactivés", subs.none { it.second }, {
             player.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         })) + subs)
+        // apparence des sous-titres : seulement quand il y en a, pour ne pas allonger le menu
+        if (subs.isNotEmpty()) {
+            val ssz = prefs.getString("subSize", "n")
+            section("Taille des sous-titres", listOf(
+                Triple("Petite", ssz == "s", { setSub("subSize", "s") }),
+                Triple("Normale", ssz == "n", { setSub("subSize", "n") }),
+                Triple("Grande", ssz == "l", { setSub("subSize", "l") }),
+                Triple("Très grande", ssz == "xl", { setSub("subSize", "xl") })
+            ))
+            val scl = prefs.getString("subColor", "w")
+            section("Couleur des sous-titres", listOf(
+                Triple("Blanc", scl == "w", { setSub("subColor", "w") }),
+                Triple("Jaune", scl == "y", { setSub("subColor", "y") })
+            ))
+            val sbg = prefs.getString("subBg", "shadow")
+            section("Fond des sous-titres", listOf(
+                Triple("Contour", sbg == "shadow", { setSub("subBg", "shadow") }),
+                Triple("Bandeau noir", sbg == "box", { setSub("subBg", "box") }),
+                Triple("Aucun", sbg == "none", { setSub("subBg", "none") })
+            ))
+        }
         val vids = tracks(C.TRACK_TYPE_VIDEO)
         val auto = params.overrides.values.none { it.type == C.TRACK_TYPE_VIDEO }
         if (vids.size > 1) section("Qualité vidéo", listOf(Triple("Auto", auto, {
