@@ -62,5 +62,9 @@
    ✓ retour accueil en 0.0 s  (screen=home)
    ✓ écran Mon compte en 0.0 s  (grid=Mon compte)
 26 mon_compte : ok
+   ✓ retour accueil en 0.0 s  (screen=home)
+   ⚠ guide TV en grille : rien après 20 s
+   ↳ dernières traces : screen=home ‖ grid=Mon compte ‖ screen=grid ‖ screen=home ‖ screen=browse ‖ list mode=0 cat=FR · Généralistes n=3 first=Azur 1
+27 guide_tv_grille : ok
 
-PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
+PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s | guide TV en grille : rien après 20 s
