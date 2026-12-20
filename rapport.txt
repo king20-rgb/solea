@@ -54,5 +54,8 @@
    ✓ épisode S2 E3 lancé en 0.1 s  (play kind=1 name=Port d'attache · S2 E3)
    ✓ épisode prêt en 0.1 s  (ready)
 23 lecture_episode : ok
+   ✓ épisode de série : image vidéo visible (vert 22 %, noir 0 %, 65 teintes)
+   ✓ retour accueil en 0.0 s  (screen=home)
+24 recherche_dialogue : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
