@@ -1,0 +1,142 @@
+/player_api.php?username=test&password=test
+/player_api.php?username=test&password=test
+/player_api.php?username=test&password=test&action=get_live_categories
+/player_api.php?username=test&password=test&action=get_live_streams&category_id=1
+/player_api.php?username=test&password=test&action=get_live_streams&category_id=2
+/player_api.php?username=test&password=test&action=get_live_streams&category_id=3
+/player_api.php?username=test&password=test&action=get_live_streams&category_id=4
+/player_api.php?username=test&password=test&action=get_live_streams&category_id=6
+/player_api.php?username=test&password=test&action=get_live_streams&category_id=7
+/player_api.php?username=test&password=test&action=get_vod_categories
+/player_api.php?username=test&password=test&action=get_series_categories
+/player_api.php?username=test&password=test&action=get_simple_data_table&stream_id=100
+/live/test/test/100.m3u8
+/live/test/test/seg000.ts
+/live/test/test/seg001.ts
+/live/test/test/seg002.ts
+/live/test/test/seg003.ts
+/live/test/test/seg004.ts
+/live/test/test/seg005.ts
+/player_api.php?username=test&password=test&action=get_simple_data_table&stream_id=101
+/live/test/test/101.m3u8
+/live/test/test/seg000.ts
+/live/test/test/seg001.ts
+/live/test/test/seg002.ts
+/live/test/test/seg003.ts
+/live/test/test/seg004.ts
+/live/test/test/seg005.ts
+/player_api.php?username=test&password=test&action=get_live_streams&category_id=42
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=134&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=1013&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=1306&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=1599&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=1892&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=2185&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=2478&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=2771&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=3064&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=3357&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=3650&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=3943&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=4236&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=4529&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=4822&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=5115&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=5408&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=5701&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=5994&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=6287&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=6580&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=6873&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=7166&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=7459&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=7752&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=8045&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=8338&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=8631&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=8924&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=9217&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=9510&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=9803&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=10096&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=10389&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=10682&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=10975&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=11268&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=11561&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=11854&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=12147&limit=8
+/player_api.php?username=test&password=test&action=get_short_epg&stream_id=12440&limit=8
+/player_api.php?username=test&password=test&action=get_vod_streams&category_id=1
+/player_api.php?username=test&password=test&action=get_vod_info&vod_id=200000
+/movie/test/test/200000.mp4
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 35132)
+Traceback (most recent call last):
+  File "/usr/lib/python3.14/socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/http/server.py", line 496, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/http/server.py", line 484, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "/home/runner/work/solea/solea/scripts/mock_xtream.py", line 162, in do_GET
+    return self.file(f"{ROOT}/movie.mp4", "video/mp4")
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/solea/solea/scripts/mock_xtream.py", line 140, in file
+    self.send(data, ctype, 200, {"Accept-Ranges": "bytes"})
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/solea/solea/scripts/mock_xtream.py", line 128, in send
+    self.wfile.write(body)
+    ~~~~~~~~~~~~~~~~^^^^^^
+  File "/usr/lib/python3.14/socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+BrokenPipeError: [Errno 32] Broken pipe
+----------------------------------------
+/player_api.php?username=test&password=test&action=get_series&category_id=1
+/player_api.php?username=test&password=test&action=get_series_info&series_id=300000
+/series/test/test/203.mp4
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 57506)
+Traceback (most recent call last):
+  File "/usr/lib/python3.14/socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/http/server.py", line 496, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/http/server.py", line 484, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "/home/runner/work/solea/solea/scripts/mock_xtream.py", line 162, in do_GET
+    return self.file(f"{ROOT}/movie.mp4", "video/mp4")
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/solea/solea/scripts/mock_xtream.py", line 140, in file
+    self.send(data, ctype, 200, {"Accept-Ranges": "bytes"})
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/solea/solea/scripts/mock_xtream.py", line 128, in send
+    self.wfile.write(body)
+    ~~~~~~~~~~~~~~~~^^^^^^
+  File "/usr/lib/python3.14/socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+BrokenPipeError: [Errno 32] Broken pipe
+----------------------------------------
+/player_api.php?username=test&password=test&action=get_series
+/player_api.php?username=test&password=test&action=get_live_streams
+/player_api.php?username=test&password=test&action=get_vod_streams
