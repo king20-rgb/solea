@@ -24,5 +24,7 @@
 09 options_lecture : ok
    ✓ retour à la liste en 0.0 s  (screen=browse)
 10 retour_liste : ok
+   ✓ ouverture d'une catégorie de 100 chaînes en 0.1 s  (list mode=0 cat=IT · Pays 34 n=103 first=Chaîne 34)
+11 categorie_lointaine : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
