@@ -8,5 +8,8 @@
    ⚠ classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
    ↳ dernières traces : screen=login ‖ screen=loading ‖ rubrics=Généralistes:3,Info:2,Sport:3,Matchs & événements:1,Cinéma & séries:2,Enfants:2 ‖ cats live=299 adult=false ‖ screen=home
 04 accueil : ok
+   ✓ liste des chaînes chargée en 0.0 s  (list mode=0 cat=FR · Généralistes n=3 first=Azur 1)
+   ✓ noms nettoyés (« FR| AZUR 1 ᴴᴰ » → « Azur 1 ») en 0.0 s  (list mode=0 cat=FR · Généralistes n=3 first=Azur 1)
+05 direct_liste : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
