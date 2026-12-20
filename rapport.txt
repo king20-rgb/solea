@@ -19,5 +19,8 @@
    ✓ zapping chaîne suivante en 0.0 s  (play kind=0 name=Horizon)
    ✓ chaîne suivante prête en 0.1 s  (ready)
 08 lecteur_zapping : ok
+   ✓ chaîne en plein écran : image vidéo visible (vert 16 %, noir 1 %, 37 teintes)
+   ✓ panneau d'options de lecture en 0.0 s  (side=open)
+09 options_lecture : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
