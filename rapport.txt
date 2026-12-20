@@ -51,5 +51,8 @@
    ✓ saisons et épisodes de la série en 0.0 s  (seasons n=2)
 21 fiche_serie : ok
 22 serie_saison2 : ok
+   ✓ épisode S2 E3 lancé en 0.1 s  (play kind=1 name=Port d'attache · S2 E3)
+   ✓ épisode prêt en 0.1 s  (ready)
+23 lecture_episode : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
