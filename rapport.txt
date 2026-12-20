@@ -2,5 +2,6 @@
    ✓ écran de connexion affiché en 0.2 s  (screen=login)
 01 connexion : ok
 02 connexion_focus_bouton : ok
+03 chargement : ok
 
 PROBLÈMES : aucun
