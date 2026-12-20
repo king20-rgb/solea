@@ -961,7 +961,8 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundResource(R.drawable.hero_card_bg)
                 isFocusable = true
                 setOnFocusChangeListener { _, f -> setTextColor(if (f) col(R.color.onsun) else col(R.color.ink)) }
-                setOnClickListener { play(item) }
+                // sans goFull(), la lecture démarrait en restant sur l'aperçu caché : du son et un écran noir
+                setOnClickListener { play(item); goFull() }
             }
             resume.addView(tile, android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(12f).toInt()
@@ -1336,7 +1337,7 @@ class MainActivity : AppCompatActivity() {
         }
         val bd = r.findViewById<ImageView>(R.id.d_backdrop)
         bd.background = fallback(item.name)
-        bd.load(item.logo.ifEmpty { null })
+        loadBackdrop(bd, item.logo)
         seasonsView.visibility = View.GONE
         epsView.visibility = View.GONE
         lastFocus.remove("detail")
@@ -1350,7 +1351,7 @@ class MainActivity : AppCompatActivity() {
                     if (detail != item || info == null) return@runOnUiThread
                     r.findViewById<TextView>(R.id.d_plot).text = info.optString("plot").ifEmpty { info.optString("description") }
                     setMeta(item, info.optString("duration"), info.optString("genre"))
-                    backdropOf(info)?.let { bd.load(it) }
+                    loadBackdrop(bd, backdropOf(info))
                 }
             } else if (item.kind == SERIES) {
                 val (info, s) = x.seriesInfo(item.id)
@@ -1361,7 +1362,7 @@ class MainActivity : AppCompatActivity() {
                     curSeason = s.keys.firstOrNull() ?: 0
                     r.findViewById<TextView>(R.id.d_plot).text = info?.optString("plot") ?: ""
                     setMeta(item, if (s.isNotEmpty()) "${s.size} saison${if (s.size > 1) "s" else ""}" else "", info?.optString("genre") ?: "")
-                    info?.let { backdropOf(it) }?.let { bd.load(it) }
+                    loadBackdrop(bd, info?.let { backdropOf(it) })
                     if (s.isNotEmpty()) {
                         seasonsView.adapter = SeasonAdapter()
                         epsView.adapter = EpisodeAdapter()
@@ -1373,6 +1374,28 @@ class MainActivity : AppCompatActivity() {
                     refreshDetailButtons()
                 }
             }
+        }
+    }
+
+    /** Beaucoup de jaquettes sont servies en petite taille : on demande la plus grande version disponible. */
+    private fun bigImage(u: String) = u.replace(Regex("/(w|h)\\d{2,4}/"), "/original/")
+
+    /**
+     * Image de fond de la fiche. Une vignette de 300 px étirée sur un téléviseur devient de la bouillie :
+     * on demande d'abord la grande version, et si la source est vraiment petite on l'adoucit
+     * au lieu de l'afficher en gros pixels.
+     */
+    private fun loadBackdrop(bd: ImageView, url: String?) {
+        val u = url?.takeIf { it.startsWith("http") }
+        if (u == null) { bd.setImageDrawable(null); return }
+        bd.load(bigImage(u)) {
+            crossfade(true)
+            listener(onSuccess = { _, result ->
+                if (result.drawable.intrinsicWidth in 1 until 700) {
+                    // trop petite pour un écran de télé : voile adouci plutôt que pixels visibles
+                    bd.load(bigImage(u)) { size(64, 36); crossfade(false) }
+                }
+            })
         }
     }
 
