@@ -597,6 +597,83 @@ class MainActivity : AppCompatActivity() {
         ui.postDelayed({ play(c); goFull() }, 6_000)
     }
 
+    // ---- Son : beaucoup de flux IPTV sortent très bas, et la musique couvre les dialogues ----
+    private var loud: android.media.audiofx.LoudnessEnhancer? = null
+    private var comp: android.media.audiofx.DynamicsProcessing? = null
+
+    /** Gain demandé, en millibels (600 mB = 6 dB). */
+    private fun gainMb() = when (prefs.getString("boost", "1")) {
+        "0" -> 0; "2" -> 1200; "3" -> 1800; else -> 600
+    }
+
+    private fun gainLabel() = when (prefs.getString("boost", "1")) {
+        "0" -> "Normal"; "2" -> "+12 dB"; "3" -> "+18 dB"; else -> "+6 dB"
+    }
+
+    /**
+     * Applique le renfort de volume et, si demandé, le mode voix : on remonte les passages
+     * faibles (les dialogues) et on freine les pics (la musique, les explosions).
+     */
+    private fun applyAudioFx() {
+        val sid = player.audioSessionId
+        if (sid == C.AUDIO_SESSION_ID_UNSET) return
+        try {
+            loud?.release(); loud = null
+            val g = gainMb()
+            if (g > 0) loud = android.media.audiofx.LoudnessEnhancer(sid).also {
+                it.setTargetGain(g); it.enabled = true
+            }
+        } catch (e: Exception) { trace("loudness ko ${e.message}") }
+        try {
+            comp?.release(); comp = null
+            if (prefs.getBoolean("voiceMode", true) && android.os.Build.VERSION.SDK_INT >= 28) comp = buildVoice(sid)
+        } catch (e: Exception) { trace("voice ko ${e.message}") }
+        trace("audioFx gain=${gainMb()} voix=${prefs.getBoolean("voiceMode", true)}")
+    }
+
+    @androidx.annotation.RequiresApi(28)
+    private fun buildVoice(sid: Int): android.media.audiofx.DynamicsProcessing {
+        val n = 4
+        val cfg = android.media.audiofx.DynamicsProcessing.Config.Builder(
+            android.media.audiofx.DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+            2, false, n, true, n, false, n, true
+        ).build()
+        val dp = android.media.audiofx.DynamicsProcessing(0, sid, cfg)
+        val coupures = floatArrayOf(250f, 1200f, 4000f, 12000f)
+        for (ch in 0 until 2) {
+            val mbc = dp.getMbcByChannelIndex(ch)
+            for (b in 0 until n) {
+                val band = mbc.getBand(b)
+                band.setEnabled(true)
+                band.setCutoffFrequency(coupures[b])
+                band.setAttackTime(8f)
+                band.setReleaseTime(150f)
+                band.setKneeWidth(6f)
+                band.setNoiseGateThreshold(-90f)
+                band.setExpanderRatio(1f)
+                band.setPreGain(0f)
+                // bandes 1 et 2 = la voix : peu compressées et remontées ;
+                // les graves et les aigus = musique et effets : bien plus freinés
+                val voix = b == 1 || b == 2
+                band.setRatio(if (voix) 1.5f else 4f)
+                band.setThreshold(if (voix) -30f else -26f)
+                band.setPostGain(if (voix) 5f else 0f)
+                mbc.setBand(b, band)
+            }
+            dp.setMbcByChannelIndex(ch, mbc)
+            val lim = dp.getLimiterByChannelIndex(ch)   // évite la saturation après le gain
+            lim.setEnabled(true)
+            lim.setThreshold(-1f)
+            lim.setRatio(10f)
+            lim.setAttackTime(1f)
+            lim.setReleaseTime(60f)
+            lim.setPostGain(0f)
+            dp.setLimiterByChannelIndex(ch, lim)
+        }
+        dp.enabled = true
+        return dp
+    }
+
     /** Signature envoyée aux flux : VLC par défaut, ou la nôtre si l'utilisateur la préfère. */
     private fun streamUa() = if (prefs.getBoolean("uaSolea", false)) Net.UA_SOLEA else Net.UA
     private lateinit var httpFactory: DefaultHttpDataSource.Factory
@@ -624,10 +701,16 @@ class MainActivity : AppCompatActivity() {
         previewView.player = player
         immersive()
         applyAspect()
+        applyAudioFx()
         applySubStyle()
         ui.postDelayed(reminderTick, 30_000)
         // images perdues : signe que la puce n'arrive pas à suivre (saccades sans erreur)
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioSessionIdChanged(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                audioSessionId: Int
+            ) = applyAudioFx()
+
             override fun onDroppedVideoFrames(
                 eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
                 dropped: Int, elapsedMs: Long
@@ -691,7 +774,7 @@ class MainActivity : AppCompatActivity() {
                     status.visibility = View.GONE; ui.removeCallbacks(watchdog); everReady = true; trace("ready")
                 }
                 if (state == Player.STATE_ENDED && current?.kind != LIVE) {
-                    current?.let { prefs.edit().remove("pos:${it.url}").apply() }
+                    current?.let { markDone(it.url) }
                     // série : on enchaîne tout seul sur l'épisode suivant
                     if (!playNextEpisode() && screen == "player") back()
                 }
@@ -1025,7 +1108,7 @@ class MainActivity : AppCompatActivity() {
             if (catList[SERIES].isNullOrEmpty()) toast("Pas de séries dans cette playlist") else openBrowse(SERIES)
         }
         r.findViewById<View>(R.id.m_guide).setOnClickListener { epgScreen() }
-        r.findViewById<View>(R.id.m_favs).setOnClickListener { openBrowse(LIVE, FAV) }
+        r.findViewById<View>(R.id.m_favs).setOnClickListener { favScreen() }
         r.findViewById<View>(R.id.m_search).setOnClickListener { askSearch() }
         r.findViewById<View>(R.id.m_account).setOnClickListener { accountScreen() }
         listOf(R.id.t_live, R.id.t_movies, R.id.t_series).forEach { zoom(r.findViewById(it), 1.04f) }
@@ -1072,15 +1155,22 @@ class MainActivity : AppCompatActivity() {
         val c = lastLive()
         r.findViewById<TextView>(R.id.home_live_extra).text =
             c?.let { "Dernière : ${it.name}" + (nowNext(it).first?.let { n -> " · ${n.title}" } ?: "") } ?: "Choisis une chaîne pour commencer"
-        val v = lastVod()
+        // un épisode n'est pas un film : chaque carte annonce ce qui la concerne vraiment
+        val v = recentItems.firstOrNull { it.kind == MOVIE && !it.id.startsWith("ep") && !isDone(it.url) }
         r.findViewById<TextView>(R.id.home_movies_extra).text =
             if (v != null) "Reprendre : ${v.name}" else "Reprise auto là où tu t'es arrêté"
-        r.findViewById<TextView>(R.id.home_series_extra).text =
-            if (xt != null) "Toutes les saisons et épisodes" else "${catList[SERIES].orEmpty().size} catégories"
+        val e = recentItems.firstOrNull { it.id.startsWith("ep") && !isDone(it.url) }
+        r.findViewById<TextView>(R.id.home_series_extra).text = when {
+            e != null -> "Reprendre : ${e.name}"
+            xt != null -> "Toutes les saisons et épisodes"
+            else -> "${catList[SERIES].orEmpty().size} catégories"
+        }
         r.findViewById<TextView>(R.id.home_live_count).text = count(LIVE, "chaînes", "Aucune chaîne")
 
         // bandeau « Reprendre » : le dernier programme regardé
-        val h = recentItems.firstOrNull()
+        // ce qu'on propose de reprendre : la dernière chose commencée et pas finie
+        val h = inProgress().firstOrNull() ?: recentItems.firstOrNull { it.kind == LIVE }
+        val bloc = r.findViewById<View>(R.id.hero_block)
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val hello = if (hour in 5..17) "Bonjour" else "Bonsoir"
         val bar = r.findViewById<View>(R.id.hero_bar)
@@ -1089,6 +1179,9 @@ class MainActivity : AppCompatActivity() {
             r.findViewById<TextView>(R.id.hero_title).text = "Bienvenue sur Soléa"
             r.findViewById<TextView>(R.id.hero_sub).text = "Choisis une chaîne, un film ou une série pour commencer."
             bar.visibility = View.GONE
+            bloc.isFocusable = false
+            bloc.setOnClickListener(null)
+            bloc.setBackgroundResource(0)
         } else {
             r.findViewById<TextView>(R.id.hero_label).text = if (h.kind == LIVE) "$hello · tu regardais" else "Reprendre"
             r.findViewById<TextView>(R.id.hero_title).text = h.name
@@ -1098,6 +1191,15 @@ class MainActivity : AppCompatActivity() {
             bar.visibility = if (pr in 0.01f..0.97f) View.VISIBLE else View.GONE
             r.findViewById<View>(R.id.hero_fill).layoutParams.width = (220 * resources.displayMetrics.density * pr).toInt()
             r.findViewById<View>(R.id.hero_fill).requestLayout()
+            // le bandeau est un vrai bouton : un appui et on repart où on s'était arrêté
+            if (h.kind != LIVE) {
+                val min = (prefs.getLong("pos:${h.url}", 0) / 60_000).toInt()
+                r.findViewById<TextView>(R.id.hero_sub).text =
+                    if (min > 0) "${h.group} · reprise à $min min" else h.group
+            }
+            bloc.isFocusable = true
+            bloc.setOnFocusChangeListener { v, f -> v.setBackgroundResource(if (f) R.drawable.hero_card_bg else 0) }
+            bloc.setOnClickListener { play(h); goFull() }
         }
 
         // carte « direct » : la chaîne en cours et les trois prochaines émissions
@@ -1210,9 +1312,24 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Films et épisodes commencés mais pas finis, du plus récent au plus ancien. */
-    private fun inProgress(): List<Item> =
-        recentItems.filter { it.kind == MOVIE && !it.id.startsWith("replay") && progressOf(it.url) in 0.02f..0.95f }
+    /** Vu jusqu'au bout : on ne le propose plus sur l'accueil. */
+    private fun isDone(url: String) = prefs.getBoolean("done:$url", false) || progressOf(url) > 0.92f
+
+    /** Marque un film ou un épisode comme terminé et oublie sa position. */
+    private fun markDone(url: String) {
+        prefs.edit().putBoolean("done:$url", true).remove("pos:$url").apply()
+    }
+
+    /**
+     * À reprendre : films et épisodes commencés, pas terminés, du plus récent au plus ancien,
+     * avec une seule entrée par série — on ne veut pas quatre épisodes de la même série à l'accueil.
+     */
+    private fun inProgress(): List<Item> = recentItems
+        .filter {
+            it.kind == MOVIE && !it.id.startsWith("replay") &&
+                !isDone(it.url) && progressOf(it.url) >= 0.02f
+        }
+        .distinctBy { if (it.id.startsWith("ep")) it.group else it.favKey }
 
     private fun catId(kind: Int, name: String) = catList[kind]?.firstOrNull { it.name == name }?.id
 
@@ -1221,6 +1338,16 @@ class MainActivity : AppCompatActivity() {
         when {
             kind == SEARCH -> cb(searchResults)
             cat == FAV -> cb(favItems.values.filter { it.kind == kind })
+            // un épisode est stocké comme un film : on le sort de la rubrique Films,
+            // et dans Séries on montre la série plutôt que l'épisode
+            cat == RECENT && kind == MOVIE ->
+                cb(recentItems.filter { it.kind == MOVIE && !it.id.startsWith("ep") })
+            cat == RECENT && kind == SERIES -> cb(
+                (recentItems.filter { it.kind == SERIES } +
+                    recentItems.filter { it.id.startsWith("ep") }
+                        .mapNotNull { e -> series.firstOrNull { it.name == e.group } })
+                    .distinctBy { it.favKey }
+            )
             cat == RECENT -> cb(recentItems.filter { it.kind == kind })
             cat == CONT -> cb(inProgress())
             xt == null -> cb(if (cat == ALL) mList(kind) else mList(kind).filter { it.group == cat })
@@ -1545,6 +1672,7 @@ class MainActivity : AppCompatActivity() {
         val n = nextEp ?: followingEpisode(c) ?: return false
         nextEp = null
         status.visibility = View.GONE
+        markDone(c.url)          // l'épisode qu'on quitte est vu, il ne doit plus traîner sur l'accueil
         trace("nextEpisode ${n.name}")
         play(n)
         return true
@@ -1610,7 +1738,10 @@ class MainActivity : AppCompatActivity() {
         if (c.kind == LIVE) return
         val d = player.duration
         if (d <= 0 || d == C.TIME_UNSET) return
-        prefs.edit().putLong("pos:${c.url}", player.currentPosition).putLong("dur:${c.url}", d).apply()
+        val p = player.currentPosition
+        // arrêté pendant le générique : c'est vu, inutile de le reproposer
+        if (p > d * 0.92) { markDone(c.url); return }
+        prefs.edit().putLong("pos:${c.url}", p).putLong("dur:${c.url}", d).apply()
     }
 
     private fun play(item0: Item, start: Long = -1L) {
@@ -2063,6 +2194,25 @@ class MainActivity : AppCompatActivity() {
         if (screen == "grid") gridView.post { gridView.getChildAt(0)?.requestFocus() } else show("grid")
     }
 
+    /** Favoris, rangés par type : chaînes, films, séries. */
+    private fun favScreen() = openGrid("Favoris", "Tes chaînes, films et séries mis de côté", 3) {
+        val n = { k: Int -> favItems.values.count { it.kind == k } }
+        listOf(
+            Row(R.drawable.ic_tv, "TV en direct",
+                if (n(LIVE) > 0) "${n(LIVE)} chaîne${if (n(LIVE) > 1) "s" else ""}" else "Aucune chaîne") {
+                if (n(LIVE) == 0) toast("Aucune chaîne en favori") else openBrowse(LIVE, FAV)
+            },
+            Row(R.drawable.ic_film, "Films",
+                if (n(MOVIE) > 0) "${n(MOVIE)} film${if (n(MOVIE) > 1) "s" else ""}" else "Aucun film") {
+                if (n(MOVIE) == 0) toast("Aucun film en favori") else openBrowse(MOVIE, FAV)
+            },
+            Row(R.drawable.ic_series, "Séries",
+                if (n(SERIES) > 0) "${n(SERIES)} série${if (n(SERIES) > 1) "s" else ""}" else "Aucune série") {
+                if (n(SERIES) == 0) toast("Aucune série en favori") else openBrowse(SERIES, FAV)
+            }
+        )
+    }
+
     private fun openGrid(title: String, intro: String = "", columns: Int = 3, builder: () -> List<Row>) =
         showGrid(GridState(title, intro, columns, builder), true)
 
@@ -2084,6 +2234,7 @@ class MainActivity : AppCompatActivity() {
             val autoQ = autoQuality()
             val uaS = prefs.getBoolean("uaSolea", false)
             val rapAuto = prefs.getBoolean("reminderAuto", true)
+            val voix = prefs.getBoolean("voiceMode", true)
             val byName = prefs.getString("sort", "num") == "name"
             listOf(
                 Row(R.drawable.ic_list, "Mes playlists", "${profiles.size} enregistrée(s) · ${profiles[active].name}") { playlistsScreen() },
@@ -2111,6 +2262,16 @@ class MainActivity : AppCompatActivity() {
                 Row(R.drawable.ic_play, "Qualité automatique",
                     if (autoQ) "Passe en HD si la 4K ne suit pas" else "Toujours la qualité demandée", autoQ) {
                     prefs.edit().putBoolean("autoQuality", !autoQ).apply(); refreshGrid()
+                },
+                Row(R.drawable.ic_live, "Renfort de volume", gainLabel()) {
+                    prefs.edit().putString("boost", when (prefs.getString("boost", "1")) {
+                        "0" -> "1"; "1" -> "2"; "2" -> "3"; else -> "0"
+                    }).apply()
+                    applyAudioFx(); refreshGrid()
+                },
+                Row(R.drawable.ic_play, "Voix plus claires",
+                    if (voix) "Dialogues remontés, musique freinée" else "Son d'origine", voix) {
+                    prefs.edit().putBoolean("voiceMode", !voix).apply(); applyAudioFx(); refreshGrid()
                 },
                 Row(R.drawable.ic_guide, "Rappels du guide",
                     if (rapAuto) "Prévenir et basculer sur la chaîne" else "Prévenir seulement", rapAuto) {

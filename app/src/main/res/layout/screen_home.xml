@@ -7,7 +7,8 @@
     <include layout="@layout/header" />
 
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="6dp">
-        <LinearLayout android:layout_width="460dp" android:layout_height="wrap_content" android:layout_gravity="center_vertical" android:orientation="vertical">
+        <LinearLayout android:id="@+id/hero_block" android:layout_width="480dp" android:layout_height="wrap_content" android:layout_gravity="center_vertical" android:orientation="vertical"
+            android:focusable="true" android:clickable="true" android:padding="14dp">
             <TextView android:id="@+id/hero_label" style="@style/T.Semi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Bonsoir" android:textColor="@color/sun" android:textSize="14sp" />
             <TextView android:id="@+id/hero_title" style="@style/T.Bold" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:ellipsize="end" android:maxLines="2" android:letterSpacing="-0.035" android:textSize="40sp" android:text="Bienvenue sur Soléa" />
             <TextView android:id="@+id/hero_sub" style="@style/T" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:ellipsize="end" android:singleLine="true" android:textColor="#C9CDD3" android:textSize="15sp" />
