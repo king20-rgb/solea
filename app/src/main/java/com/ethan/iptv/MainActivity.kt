@@ -151,8 +151,13 @@ class MainActivity : AppCompatActivity() {
     private val favs: Set<String> get() = favItems.keys
     private val recentItems = ArrayList<Item>()
     private val locked = HashSet<String>()
-    private val adultAllowed = HashSet<String>()
-    private var unlocked = false
+    /**
+     * Les catégories dont le code a été donné, et elles seules. Un unique booléen global faisait
+     * qu'entrer le code pour UNE catégorie les ouvrait TOUTES jusqu'au changement de playlist.
+     * Vidé au changement de playlist et à la bascule d'un verrou, pas en sortie de veille :
+     * retaper le code à chaque réveil de la box n'a pas été jugé souhaitable.
+     */
+    private val unlocked = HashSet<String>()
 
     // ---------- navigation / lecture ----------
     private var mode = LIVE
@@ -510,7 +515,6 @@ class MainActivity : AppCompatActivity() {
         readItems("favItems").filter { !it.id.startsWith("replay") }.forEach { favItems[it.favKey] = it }
         recentItems += readItems("recentItems")
         locked += prefs.getStringSet("locked", emptySet()) ?: emptySet()
-        adultAllowed += prefs.getStringSet("adultAllowed", emptySet()) ?: emptySet()
         // après les favoris et les récents : l'élagage a besoin de savoir ce qui est encore à portée
         pruneProgress()
 
@@ -1161,7 +1165,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     epg = emptyMap()
-                    unlocked = false
+                    unlocked.clear()
                     xt?.let { trace("rubrics=${it.rubricSummary()}") }
                     trace("cats live=${catList[LIVE].orEmpty().size} adult=${catList.values.flatten().any { Names.ADULT.containsMatchIn(it.name) }}")
 
@@ -1691,7 +1695,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun visible(i: Item) = unlocked || (i.group !in locked && !(i.adult && i.group !in adultAllowed))
+    /**
+     * Visible à l'écran : catégorie non verrouillée, ou code déjà donné pour cette catégorie-là.
+     * Le contenu adulte reste écarté dans tous les cas. Il est déjà filtré à la lecture de la
+     * playlist (M3u.parse et Xtream.toItem) : ce drapeau n'est plus qu'un dernier garde-fou,
+     * pour un favori enregistré par une version plus ancienne de l'app.
+     */
+    private fun visible(i: Item) = !i.adult && (i.group !in locked || i.group in unlocked)
 
     private fun openBrowse(kind: Int, cat: String? = null) {
         mode = kind
@@ -3191,7 +3201,7 @@ class MainActivity : AppCompatActivity() {
                 Row(if (n in locked) R.drawable.ic_lock else R.drawable.ic_live, n, if (n in locked) "Verrouillée" else "Accessible", n in locked) {
                     if (!locked.remove(n)) locked += n
                     prefs.edit().putStringSet("locked", HashSet(locked)).apply()
-                    unlocked = false
+                    unlocked.clear()
                     refreshGrid()
                 }
             }
@@ -3493,7 +3503,8 @@ class MainActivity : AppCompatActivity() {
     private fun playGuarded(item: Item, start: Long = -1L) {
         if (visible(item)) { play(item, start); goFull(); return }
         trace("parental refus ${item.favKey}")
-        requirePin { unlocked = true; play(item, start); goFull() }
+        // le code n'ouvre que la catégorie demandée, pas tout le reste du catalogue
+        requirePin { unlocked += item.group; play(item, start); goFull() }
     }
 
     private fun requirePin(nouveau: Boolean = false, onOk: () -> Unit) {
@@ -3618,7 +3629,7 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
             val c = cats[position]
             val v = h.itemView
-            val isLocked = c in locked && !unlocked
+            val isLocked = c in locked && c !in unlocked
             v.findViewById<TextView>(R.id.cat_name).text = if (isLocked) "🔒 $c" else c
             v.findViewById<TextView>(R.id.cat_count).text = when {
                 mode == SEARCH -> searchResults.size.toString()
@@ -3633,7 +3644,7 @@ class MainActivity : AppCompatActivity() {
             v.setOnFocusChangeListener { _, f -> if (f) trace("catFocus=$c") }
             v.setOnClickListener {
                 if (isLocked) requirePin {
-                    unlocked = true
+                    unlocked += c
                     notifyDataSetChanged()
                     selectCat(c, true)
                 } else selectCat(c, true)
