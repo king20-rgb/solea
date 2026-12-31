@@ -106,6 +106,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Numéro imposé par l'app : la même table sert à l'affichage et au zapping. */
     private var liveNums: Map<String, Int> = emptyMap()
+    private var liveFailed = false            // les trois tentatives ont échoué : plus rien ne sera retenté
     private fun numOf(c: Item): Int = liveNums[c.favKey] ?: 0
     private var movies: List<Item> = emptyList()
     private var series: List<Item> = emptyList()
@@ -304,7 +305,7 @@ class MainActivity : AppCompatActivity() {
         if (!heavyRx2.containsMatchIn(c.name)) return null
         val base = baseTitle(c.name)
         val lang = langTag(c.name)
-        val memeFilm = mList(MOVIE).filter {
+        val memeFilm = vodPool(MOVIE).filter {
             it.id != c.id && baseTitle(it.name) == base && !heavyRx2.containsMatchIn(it.name)
         }
         // même langue d'abord, et parmi elles la meilleure qualité restante (1080p avant HD avant SD)
@@ -333,7 +334,7 @@ class MainActivity : AppCompatActivity() {
         val num = se.groupValues[2].toInt()
         val base = baseTitle(c.group)
         val lang = langTag(c.group)
-        val memeSerie = mList(SERIES).filter { baseTitle(it.name) == base && !heavy.containsMatchIn(it.name) }
+        val memeSerie = vodPool(SERIES).filter { baseTitle(it.name) == base && !heavy.containsMatchIn(it.name) }
         // même règle que pour les films : on reste dans la langue de la version regardée
         val alt = memeSerie.filter { langTag(it.name) == lang }.maxByOrNull { vodRank(it.name) }
             ?: memeSerie.filter { sameLang(lang, langTag(it.name)) }.maxByOrNull { vodRank(it.name) } ?: return null
@@ -596,22 +597,30 @@ class MainActivity : AppCompatActivity() {
             // l'émission est finie depuis longtemps : on oublie
             if (now > debut + 7_200_000L) { s.remove(k); change = true; continue }
             if (now >= debut - 30_000) {
+                // la liste complète des chaînes n'est pas encore arrivée : on garde le rappel
+                // pour le prochain passage, au lieu de le détruire faute de pouvoir le servir
+                if (channels().isEmpty() && now < debut + 300_000) continue
                 s.remove(k); change = true
                 // box rallumée en retard : on le dit, au lieu d'effacer le rappel sans un mot
                 if (now > debut + 600_000) toast("« ${p[2]} » a commencé à ${hhmm.format(Date(debut))}")
-                fireReminder(p[0], p[2])
+                if (!fireReminder(p[0], p[2]))
+                    toast("Rappel « ${p[2]} » : chaîne introuvable, le guide a peut-être changé")
             }
         }
         if (change) prefs.edit().putStringSet("reminders", s).apply()
     }
 
-    private fun fireReminder(favKey: String, titre: String) {
-        val c = channels().firstOrNull { it.favKey == favKey }?.takeIf(::visible) ?: return
+    /** Faux seulement quand on n'a rien pu dire du tout à l'utilisateur. */
+    private fun fireReminder(favKey: String, titre: String): Boolean {
+        val c = channels().firstOrNull { it.favKey == favKey } ?: return false
+        // chaîne devenue verrouillée : on prévient sans lancer et sans nommer la chaîne
+        if (!visible(c)) { toast("« $titre » commence sur une chaîne verrouillée"); return true }
         trace("reminder ${c.name} $titre")
         val auto = prefs.getBoolean("reminderAuto", true)
-        if (!auto) { toast("« $titre » commence sur ${c.name}"); return }
+        if (!auto) { toast("« $titre » commence sur ${c.name}"); return true }
         toast("« $titre » commence sur ${c.name} — on y va")
         ui.postDelayed({ play(c); goFull() }, 6_000)
+        return true
     }
 
     // ---- Son : beaucoup de flux IPTV sortent très bas, et la musique couvre les dialogues ----
@@ -897,6 +906,7 @@ class MainActivity : AppCompatActivity() {
         saveProgress()
         // le minuteur de fin et ses bandeaux n'ont rien à faire en dehors du lecteur
         ui.removeCallbacks(endTick)
+        ui.removeCallbacks(introTimeout)
         if (introPrompt || nextEp != null) {
             introPrompt = false; nextEp = null; status.visibility = View.GONE
         }
@@ -1065,7 +1075,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     xt = x
                     cache.clear(); epgShort.clear(); epgAsked.clear()
-                    // on change de compte : plus rien de l'ancien, et tout chargement en vol est périmé
+                    // on change de compte : plus rien de l'ancien, et tout chargement en vol est périmé.
+                    // loadGen protège les catégories et la recherche : sans lui, un chargement de
+                    // l'ancien compte revenait remplir le cache du nouveau, avec ses propres flux.
+                    loadGen++
                     liveAll = emptyList(); liveNums = emptyMap()
                     val gen = ++liveGen
                     if (lg != null) {
@@ -1096,7 +1109,8 @@ class MainActivity : AppCompatActivity() {
                     if (!prefs.getBoolean("countriesAsked", false) && countriesAll().size >= 5) countriesMenu(first = true)
                     else if (intent?.getStringExtra("solea_url") == null) checkUpdate(false)
                     if (prefs.getBoolean("autostart", false)) {
-                        lastLive()?.let { play(it); goFull() }
+                        // jamais de reprise automatique sur une chaîne verrouillée : personne n'est là pour le code
+                        lastLive()?.takeIf(::visible)?.let { play(it); goFull() }
                     }
                     // M3U : guide XMLTV complet. Xtream : guide court chaîne par chaîne (le XMLTV peut peser des centaines de Mo).
                     val epgUrl = p.epg.ifEmpty { pl?.epgUrl ?: "" }
@@ -1108,13 +1122,22 @@ class MainActivity : AppCompatActivity() {
                                 val all = try { x.allLive() } catch (e: Exception) { trace("liveAll ko $e"); null }
                                 runOnUiThread {
                                     if (gen != liveGen) return@runOnUiThread
-                                    if (all == null) {
+                                    if (all.isNullOrEmpty()) {
                                         // réseau capricieux : on retente, au lieu de rester vide pour toujours
                                         if (essai < 3) ui.postDelayed({ if (gen == liveGen) charger(essai + 1) }, 15_000L * essai)
+                                        else {
+                                            // le dire franchement : sans cette liste, ni numéros ni rappels
+                                            liveFailed = true
+                                            showStatus("Liste complète des chaînes indisponible : le zapping par numéro " +
+                                                "et les rappels ne fonctionneront pas. Vérifie la connexion puis rouvre Soléa.", 8_000)
+                                        }
                                     } else {
+                                        liveFailed = false
                                         liveAll = all
                                         liveNums = all.associate { it.favKey to it.num }
                                         trace("liveAll=${all.size}")
+                                        if (all.size >= 20000) showStatus(
+                                            "Catalogue très grand : seules les ${all.size} premières chaînes ont un numéro.", 6_000)
                                         if (screen == "browse" && mode == LIVE) listView.adapter?.notifyDataSetChanged()
                                     }
                                 }
@@ -1231,7 +1254,8 @@ class MainActivity : AppCompatActivity() {
         r.findViewById<TextView>(R.id.home_movies_count).text = count(MOVIE, "films", "Aucun film")
         r.findViewById<TextView>(R.id.home_series_count).text = count(SERIES, "séries", "Aucune série")
 
-        val c = lastLive()
+        // une chaîne verrouillée ne s'annonce pas par son nom sur l'écran d'accueil
+        val c = lastLive()?.takeIf(::visible)
         r.findViewById<TextView>(R.id.home_live_extra).text =
             c?.let { "Dernière : ${it.name}" + (nowNext(it).first?.let { n -> " · ${n.title}" } ?: "") } ?: "Choisis une chaîne pour commencer"
         // un épisode n'est pas un film : chaque carte annonce ce qui la concerne vraiment
@@ -1286,7 +1310,7 @@ class MainActivity : AppCompatActivity() {
             }
             bloc.isFocusable = true
             bloc.setOnFocusChangeListener { v, f -> v.setBackgroundResource(if (f) R.drawable.hero_card_bg else 0) }
-            bloc.setOnClickListener { play(h); goFull() }
+            bloc.setOnClickListener { playGuarded(h) }
         }
 
         // carte « direct » : la chaîne en cours et les trois prochaines émissions
@@ -1326,6 +1350,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ======================= Listes : direct, films, séries, recherche =======================
+
+    /**
+     * Le vivier où chercher une autre version d'un film ou d'un épisode : la playlist en M3U,
+     * et en Xtream les catégories déjà ouvertes, puisque `movies` et `series` y restent vides.
+     * Sans cela la bascule automatique 4K → HD ne trouvait jamais rien.
+     */
+    private fun vodPool(kind: Int): List<Item> =
+        if (xt == null) mList(kind) else cache.filterKeys { it.startsWith("$kind:") }.values.flatten()
 
     private fun mList(kind: Int): List<Item> = when (kind) {
         LIVE -> live
@@ -1429,6 +1461,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun markDone(url: String) {
+        clearDoneOnSave = false   // on vient de décider que c'est fini : plus rien à oublier
         prefs.edit().putBoolean("done:${pkey(url)}", true).remove("pos:${pkey(url)}").remove("pos:$url").apply()
     }
 
@@ -1480,8 +1513,9 @@ class MainActivity : AppCompatActivity() {
                         if (gen != loadGen) return@runOnUiThread
                         status.visibility = View.GONE
                         if (r == null) {
-                            showStatus("Impossible de charger « $cat ». Réessaie dans un instant.")
+                            // le message d'erreur en dernier, sinon « Rien ici. » l'écrase aussitôt
                             cb(emptyList())
+                            showStatus("Impossible de charger « $cat ». Réessaie dans un instant.")
                         } else {
                             if (cache.size > 40) cache.clear()   // garde la mémoire sous contrôle
                             cache[key] = r
@@ -1764,14 +1798,18 @@ class MainActivity : AppCompatActivity() {
         ).filter { it.isNotBlank() }.joinToString("    ·    ")
     }
 
-    /** « 00:42:13 » ou « 42:13 » en millisecondes ; 0 si le serveur n'annonce rien d'exploitable. */
+    /**
+     * « 00:42:13 » en millisecondes ; 0 si le serveur n'annonce rien d'exploitable.
+     * Volontairement strict : seul le format heures:minutes:secondes est accepté. « 1:30 » veut dire
+     * une heure et demie chez certains fournisseurs et une minute et demie chez d'autres, et se
+     * tromper marquerait l'épisode « vu » au bout de quelques secondes. Un résultat hors des bornes
+     * plausibles est écarté plutôt que deviné.
+     */
     private fun durMs(txt: String): Long {
-        val p = txt.trim().split(':').mapNotNull { it.trim().toLongOrNull() }
-        return when (p.size) {
-            3 -> (p[0] * 3600 + p[1] * 60 + p[2]) * 1000
-            2 -> (p[0] * 60 + p[1]) * 1000
-            else -> 0L
-        }
+        val p = txt.trim().split(':').map { it.trim().toLongOrNull() }
+        if (p.size != 3 || p.any { it == null || it < 0 }) return 0L
+        val ms = (p[0]!! * 3600 + p[1]!! * 60 + p[2]!!) * 1000
+        return if (ms in 60_000..43_200_000) ms else 0L
     }
 
     private fun epItem(s: Item, e: Episode): Item {
@@ -1795,6 +1833,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun introKey(c: Item) = "intro:${c.group}"
 
+    /** Relecture depuis le début : on n'oublie le « vu » qu'une fois la lecture vraiment repartie. */
+    private var clearDoneOnSave = false
+
+    /**
+     * Fin de la fenêtre « Passer l'intro » : OK redevient pause, et on ne repropose plus.
+     * Nommé, et non anonyme, pour pouvoir être retiré : une minuterie d'un épisode précédent
+     * éteignait la proposition du suivant, et OK faisait alors l'inverse de ce qui est annoncé.
+     */
+    private val introTimeout = Runnable {
+        if (introPrompt) { introPrompt = false; status.visibility = View.GONE }
+        introDone = true   // proposé une fois, cela suffit : pas de bandeau clignotant
+    }
+
     /**
      * Premier appui sur une série inconnue : on avance de 90 secondes et on retient ce point.
      * Les appuis suivants ajoutent 30 secondes et corrigent la mémoire. Sur les épisodes
@@ -1808,7 +1859,8 @@ class MainActivity : AppCompatActivity() {
         var cible = if (connu > 0 && pos < connu) connu else pos + if (connu > 0) 30_000 else 90_000
         // jamais propulsé à la fin : un saut trop long déclencherait l'épisode suivant
         if (dur > 0) cible = cible.coerceAtMost(dur - 60_000)
-        if (cible <= pos) return
+        if (cible <= pos) { introPrompt = false; showStatus("Rien à passer ici", 2_000); return }
+        ui.removeCallbacks(introTimeout)
         player.seekTo(cible)
         // on ne retient que ce qui ressemble vraiment à un générique de début
         if (cible <= 300_000) prefs.edit().putLong(introKey(c), cible).apply()
@@ -1867,7 +1919,11 @@ class MainActivity : AppCompatActivity() {
         val n = nextEp ?: followingEpisode(c) ?: return false
         nextEp = null
         status.visibility = View.GONE
-        markDone(c.url)          // l'épisode qu'on quitte est vu, il ne doit plus traîner sur l'accueil
+        // « vu » seulement si on en est vraiment à la fin. Un appui sur « suivant » au milieu de
+        // l'épisode ne doit pas l'effacer de l'accueil ni perdre la place. La fin naturelle est
+        // déjà couverte par markDone() dans onPlaybackStateChanged.
+        val dCur = player.duration.takeIf { it > 0 } ?: getDur(c.url)
+        if (dCur > 0 && player.currentPosition > dCur * DONE_AT) markDone(c.url) else saveProgress()
         trace("nextEpisode ${n.name}")
         play(n)
         return true
@@ -1891,7 +1947,8 @@ class MainActivity : AppCompatActivity() {
                     introPrompt = true
                     showStatus("Passer l'intro — appuie sur OK", 12_000)
                     // au-delà, OK retrouve son rôle normal : pause et informations
-                    ui.postDelayed({ introPrompt = false }, 12_000)
+                    ui.removeCallbacks(introTimeout)
+                    ui.postDelayed(introTimeout, 12_000)
                 }
             } else if (introPrompt) {
                 introPrompt = false
@@ -1985,10 +2042,14 @@ class MainActivity : AppCompatActivity() {
     private fun saveProgress() {
         val c = current ?: return
         if (c.kind == LIVE) return
-        // déjà vu : ne jamais réécrire une position de fin, sinon la reprise repartirait du générique
-        if (doneFlag(c.url)) return
         val p = player.currentPosition
         if (p < 10_000) return
+        // déjà vu : ne jamais réécrire une position de fin, sinon la reprise repartirait du générique.
+        // Sauf si dix secondes ont vraiment été relues depuis le début : là c'est une relecture.
+        if (doneFlag(c.url)) {
+            if (!clearDoneOnSave) return
+            clearDone(c.url); clearDoneOnSave = false
+        }
         val d = player.duration
         val k = pkey(c.url)
         val e = prefs.edit()
@@ -1996,7 +2057,7 @@ class MainActivity : AppCompatActivity() {
         // zéro, donc plus de barre jaune et plus rien dans « à reprendre ». On garde la position
         // dans tous les cas, et la durée seulement quand on la connaît.
         if (d > 0 && d != C.TIME_UNSET) {
-            if (p > d * 0.92) { markDone(c.url); return }
+            if (p > d * DONE_AT) { markDone(c.url); return }
             e.putLong("dur:$k", d)
         }
         e.putLong("pos:$k", p).apply()
@@ -2039,6 +2100,7 @@ class MainActivity : AppCompatActivity() {
         introPrompt = false
         introDone = false
         ui.removeCallbacks(endTick)
+        ui.removeCallbacks(introTimeout)
         if (item.kind != LIVE) ui.postDelayed(endTick, 10_000)
         current = item
         stalls = 0
@@ -2071,9 +2133,13 @@ class MainActivity : AppCompatActivity() {
         if (item.kind == LIVE) {
             player.setMediaItem(mi.build())
         } else {
-            val pos = if (start >= 0) start else if (prefs.getBoolean("resume", true)) resumePos(item.url) else 0L
-            // relecture depuis le début : ce n'est plus un contenu « vu », il doit repartir à zéro
-            if (pos <= 0L) clearDone(item.url)
+            val resumeOn = prefs.getBoolean("resume", true)
+            val pos = if (start >= 0) start else if (resumeOn) resumePos(item.url) else 0L
+            // Relecture assumée : « Depuis le début », ou reprise active qui n'a rien trouvé. Surtout
+            // pas quand la reprise est simplement coupée dans les réglages : la position vaut alors 0
+            // pour tout le monde, et effacer ici reviendrait à oublier tout ce qui a été vu. On attend
+            // aussi dix secondes de lecture réelle : une ouverture par mégarde ne doit rien effacer.
+            clearDoneOnSave = pos <= 0L && (start == 0L || resumeOn)
             player.setMediaItem(mi.build(), pos)
             if (pos > 0) showStatus("Reprise à ${fmtTime(pos)}")
         }
@@ -2247,6 +2313,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun seek(ms: Long) {
+        // un direct n'a pas de fenêtre de retour arrière fiable : on ne touche pas au flux
+        if (current?.kind == LIVE) { showOsd(); return }
         val d = player.duration
         // durée inconnue (flux .ts, replay) : on se déplace quand même, sans borne haute
         if (d <= 0) player.seekTo((player.currentPosition + ms).coerceAtLeast(0))
@@ -2365,6 +2433,8 @@ class MainActivity : AppCompatActivity() {
                 // abonnement à un seul écran : on ne rouvre une connexion que si la lecture est vraiment arrêtée
                 if (player.playbackState == Player.STATE_IDLE) player.prepare()
                 player.play()
+                // le minuteur a été retiré en veille : on le relance avec la lecture
+                if (current?.kind != LIVE) { ui.removeCallbacks(endTick); ui.postDelayed(endTick, 10_000) }
             }
         }
     }
@@ -2372,6 +2442,9 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         saveProgress()
+        // plus de lecture : rien à surveiller en arrière-plan, inutile de réveiller la box toutes les dix secondes
+        ui.removeCallbacks(endTick)
+        ui.removeCallbacks(introTimeout)
         // un simple pause laisserait la connexion ouverte : sur un abonnement à un seul écran,
         // le créneau resterait occupé après la sortie de l'app, et plus rien ne se lancerait ailleurs
         player.stop()
@@ -2479,6 +2552,14 @@ class MainActivity : AppCompatActivity() {
         }
         // gros catalogue : chaque liste est lue en même temps, et les résultats s'affichent dès qu'ils arrivent
         val gen = ++loadGen
+        // nouvelle requête : ni la liste ni l'onglet ne doivent encore parler de l'ancienne
+        searchResults = emptyList()
+        if (mode == SEARCH && screen == "browse") {
+            cats = listOf("🔍 « $q »")
+            curCat = cats[0]
+            catsView.adapter = CatAdapter()
+            selectCat(curCat, false)
+        }
         // la recherche n'a pas besoin des catégories : les ignorer ferait manquer films ou séries
         // quand le serveur a mal répondu une fois à la connexion
         val kinds = listOf(LIVE to "les chaînes", MOVIE to "les films", SERIES to "les séries")
@@ -3025,6 +3106,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Code parental avec pavé numérique (télécommande) ; les touches chiffres marchent aussi. */
+    /**
+     * Entrée unique pour toute lecture que l'utilisateur déclenche d'un clic : rien de verrouillé
+     * ne part sans le code. On ne retire pas la chaîne de la liste, sinon les numéros se décalent.
+     */
+    private fun playGuarded(item: Item, start: Long = -1L) {
+        if (visible(item)) { play(item, start); goFull(); return }
+        trace("parental refus ${item.favKey}")
+        requirePin { unlocked = true; play(item, start); goFull() }
+    }
+
     private fun requirePin(onOk: () -> Unit) {
         trace("pinDialog")
         val pin = prefs.getString("pin", "") ?: ""

@@ -212,7 +212,7 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
      * En Xtream rien n'est chargé tant qu'on n'ouvre pas une catégorie : sans cette liste,
      * le zapping par numéro, les rappels du guide et la bascule de qualité n'ont rien à chercher.
      */
-    fun allLive(max: Int = 6000): List<Item> {
+    fun allLive(max: Int = 20000): List<Item> {
         val out = ArrayList<Item>()
         try {
             Net.readArray("$api&action=get_live_streams", FIELDS) { m ->
