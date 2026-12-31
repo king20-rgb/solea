@@ -1212,7 +1212,7 @@ class MainActivity : AppCompatActivity() {
             r.findViewById<View>(R.id.hero_fill).requestLayout()
             // le bandeau est un vrai bouton : un appui et on repart où on s'était arrêté
             if (h.kind != LIVE) {
-                val min = (prefs.getLong("pos:${h.url}", 0) / 60_000).toInt()
+                val min = (getPos(h.url) / 60_000).toInt()
                 r.findViewById<TextView>(R.id.hero_sub).text =
                     if (min > 0) "${h.group} · reprise à $min min" else h.group
             }
@@ -1348,11 +1348,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Vu jusqu'au bout : on ne le propose plus sur l'accueil. */
-    private fun isDone(url: String) = prefs.getBoolean("done:$url", false) || progressOf(url) > 0.92f
+    private fun isDone(url: String) =
+        prefs.getBoolean("done:${pkey(url)}", false) || prefs.getBoolean("done:$url", false) ||
+            progressOf(url) > 0.92f
 
     /** Marque un film ou un épisode comme terminé et oublie sa position. */
     private fun markDone(url: String) {
-        prefs.edit().putBoolean("done:$url", true).remove("pos:$url").apply()
+        prefs.edit().putBoolean("done:${pkey(url)}", true).remove("pos:${pkey(url)}").remove("pos:$url").apply()
     }
 
     /**
@@ -1769,15 +1771,32 @@ class MainActivity : AppCompatActivity() {
 
     // ======================= Lecture =======================
 
+    /**
+     * Clé de progression stable. L'adresse d'un flux peut changer sans que le film change :
+     * extension .ts ou .m3u8 selon le réglage, port du serveur, bascule automatique de qualité.
+     * On ne retient donc que le type et l'identifiant, pour ne jamais repartir de zéro.
+     */
+    private fun pkey(url: String): String {
+        val m = Regex("/(live|movie|series)/[^/]+/[^/]+/([^/?#]+)").find(url) ?: return url
+        return m.groupValues[1] + "/" + m.groupValues[2].substringBeforeLast('.')
+    }
+
+    /** Position retenue, en reprenant l'ancienne clé si la nouvelle est vide. */
+    private fun getPos(url: String) =
+        prefs.getLong("pos:${pkey(url)}", 0).takeIf { it > 0 } ?: prefs.getLong("pos:$url", 0)
+
+    private fun getDur(url: String) =
+        prefs.getLong("dur:${pkey(url)}", 0).takeIf { it > 0 } ?: prefs.getLong("dur:$url", 0)
+
     private fun resumePos(url: String): Long {
-        val p = prefs.getLong("pos:$url", 0)
-        val d = prefs.getLong("dur:$url", 0)
+        val p = getPos(url)
+        val d = getDur(url)
         return if (d > 0 && p > 15_000 && p < d * 0.95) p else 0
     }
 
     private fun progressOf(url: String): Float {
-        val d = prefs.getLong("dur:$url", 0)
-        return if (d > 0) prefs.getLong("pos:$url", 0).toFloat() / d else 0f
+        val d = getDur(url)
+        return if (d > 0) getPos(url).toFloat() / d else 0f
     }
 
     private fun saveProgress() {
@@ -1788,7 +1807,7 @@ class MainActivity : AppCompatActivity() {
         val p = player.currentPosition
         // arrêté pendant le générique : c'est vu, inutile de le reproposer
         if (p > d * 0.92) { markDone(c.url); return }
-        prefs.edit().putLong("pos:${c.url}", p).putLong("dur:${c.url}", d).apply()
+        prefs.edit().putLong("pos:${pkey(c.url)}", p).putLong("dur:${pkey(c.url)}", d).apply()
     }
 
     private fun play(item0: Item, start: Long = -1L) {
