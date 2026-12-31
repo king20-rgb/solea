@@ -50,6 +50,8 @@ object Rubrics {{
     private val STATE = Regex("^\\\\s*(LIVE|NEXT|UPCOMING|SOON|END|ENDED|REPLAY)\\\\s*\\\\|")
     private val FRPREFIX = Regex("^\\\\s*FR\\\\s*\\\\|")
     private val QSUFFIX = Regex("(\\\\s+(UHD|FHD|HD|4K|8K|SD|HEVC|RAW|VIP|H265))+\\\\s*$", RegexOption.IGNORE_CASE)
+    /** La même mention de qualité, où qu'elle soit dans le nom (« M6 HD France »). */
+    private val QANY = Regex("\\\\s*\\\\b(UHD|FHD|HD|4K|8K|SD|HEVC|RAW|VIP|H265)\\\\b\\\\s*", RegexOption.IGNORE_CASE)
 
     fun norm(s0: String): String {{
         var s = s0
@@ -92,6 +94,13 @@ object Rubrics {{
             "HD" in w -> 0
             else -> 2
         }}
+    }}
+
+    /** Mention de qualite d'un nom normalise (« M6 UHD » -> « UHD ») ; vide s'il n'y en a pas. */
+    private fun qlabel(n: String): String {{
+        val w = n.split(' ').toSet()
+        for (q in listOf("8K", "4K", "UHD", "FHD", "HD", "SD", "HEVC", "H265", "RAW", "VIP")) if (q in w) return q
+        return ""
     }}
 
     private fun key(n0: String): String {{
@@ -146,13 +155,39 @@ object Rubrics {{
                 // toutes les variantes qui ont un guide, dans l'ordre de qualité : l'app essaie chacune jusqu'à trouver des programmes
                 val withGuide = sorted.map {{ it.item }}.filter {{ it.tvgId.isNotEmpty() }}
                 val donor = withGuide.firstOrNull()
-                val shown = best.item.copy(name = QSUFFIX.replace(best.item.name, "").ifBlank {{ best.item.name }}, group = "FR · $rub",
-                    tvgId = best.item.tvgId.ifEmpty {{ donor?.tvgId ?: "" }},
-                    epgSid = withGuide.map {{ it.id }}.distinct().take(8).joinToString(","))
-                out.getOrPut(rub) {{ ArrayList() }} += shown
+                val sids = withGuide.map {{ it.id }}.distinct().take(8).joinToString(",")
+                // une entree par qualite proposee (M6, M6 HD, M6 UHD, M6 4K) : on choisit la version qu'on veut,
+                // la meilleure en premier. Toutes partagent le meme guide des programmes.
+                var base = QSUFFIX.replace(best.item.name, "").ifBlank {{ best.item.name }}.trim()
+                // QSUFFIX n'enleve la mention de qualite qu'en fin de nom, alors que qlabel la
+                // cherche partout : « M6 HD France » produisait l'entree « M6 HD France HD ».
+                // On retire donc aussi celle du milieu avant de recoller le libelle.
+                if (qlabel(norm(base)).isNotEmpty())
+                    base = SPACES.replace(QANY.replace(base, " "), " ").trim().ifBlank {{ best.item.name }}
+                val labBase = qlabel(norm(base))
+                val seen = HashSet<String>()
+                val rangs = HashSet<Int>()
+                for (c in sorted) {{
+                    val n = norm(c.item.name)
+                    // deux flux de meme qualite : on n'en garde qu'un, meme quand ils s'annoncent
+                    // autrement (« M6 4K » et « M6 UHD » sont tous deux de l'UHD). C'est ce que le
+                    // commentaire promettait, alors que seul le libelle etait dedoublonne.
+                    if (!rangs.add(qrank(n))) continue
+                    val lab = qlabel(n)
+                    val nm = if (lab.isEmpty() || lab == labBase) base else "$base $lab"
+                    if (!seen.add(nm)) continue
+                    out.getOrPut(rub) {{ ArrayList() }} += c.item.copy(name = nm, group = "FR · $rub",
+                        tvgId = c.item.tvgId.ifEmpty {{ donor?.tvgId ?: "" }}, epgSid = sids)
+                }}
             }}
-            out[EVENTS] = events.sortedBy {{ if (it.first == "live") 0 else if (it.first == "next") 1 else 2 }}
-                .map {{ it.second.copy(group = "FR · $EVENTS") }}.toMutableList()
+            // Les matchs passent en tête de leur rubrique, SANS effacer ce que classify y avait rangé :
+            // une affectation écrasait ici toutes les chaînes classées « Matchs & événements »
+            // (CANAL+ LIVE, PPV, FFF TV…), qui disparaissaient alors de toute l'app.
+            if (events.isNotEmpty()) {{
+                val ev = events.sortedBy {{ if (it.first == "live") 0 else if (it.first == "next") 1 else 2 }}
+                    .map {{ it.second.copy(group = "FR · $EVENTS") }}
+                out.getOrPut(EVENTS) {{ ArrayList() }}.addAll(0, ev)
+            }}
             return out
         }}
     }}
