@@ -51,6 +51,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val ALL = "Tout"
+        /** Au-delà de cette part, le contenu est considéré comme vu. Un seul seuil pour toute l'app. */
+        const val DONE_AT = 0.92f
         const val FAV = "★ Favoris"
         const val RECENT = "🕘 Récents"
         const val CONT = "▶ Continuer"
@@ -893,6 +895,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopPlayback() {
         saveProgress()
+        // le minuteur de fin et ses bandeaux n'ont rien à faire en dehors du lecteur
+        ui.removeCallbacks(endTick)
+        if (introPrompt || nextEp != null) {
+            introPrompt = false; nextEp = null; status.visibility = View.GONE
+        }
         player.stop()
     }
 
@@ -1413,9 +1420,14 @@ class MainActivity : AppCompatActivity() {
     private fun doneFlag(url: String) =
         prefs.getBoolean("done:${pkey(url)}", false) || prefs.getBoolean("done:$url", false)
 
-    private fun isDone(url: String) = doneFlag(url) || progressOf(url) > 0.92f
+    private fun isDone(url: String) = doneFlag(url) || progressOf(url) > DONE_AT
 
     /** Marque un film ou un épisode comme terminé et oublie sa position. */
+    /** Oublie le marquage « vu » : on recommence, le contenu doit pouvoir se reprendre à nouveau. */
+    private fun clearDone(url: String) {
+        prefs.edit().remove("done:${pkey(url)}").remove("done:$url").apply()
+    }
+
     private fun markDone(url: String) {
         prefs.edit().putBoolean("done:${pkey(url)}", true).remove("pos:${pkey(url)}").remove("pos:$url").apply()
     }
@@ -1688,7 +1700,10 @@ class MainActivity : AppCompatActivity() {
                     if (detail != item) return@runOnUiThread
                     seasons = s
                     trace("seasons n=${s.size}")
-                    curSeason = s.keys.firstOrNull() ?: 0
+                    // reprendre dans la saison du dernier épisode regardé, pas forcément la première
+                    val vu = recentItems.firstOrNull { it.id.startsWith("ep") && it.group == item.name }
+                    curSeason = vu?.let { Regex("S(\\d+) E").find(it.name)?.groupValues?.get(1)?.toIntOrNull() }
+                        ?.takeIf { n -> s.containsKey(n) } ?: s.keys.firstOrNull() ?: 0
                     r.findViewById<TextView>(R.id.d_plot).text = info?.optString("plot") ?: ""
                     setMeta(item, if (s.isNotEmpty()) "${s.size} saison${if (s.size > 1) "s" else ""}" else "", info?.optString("genre") ?: "")
                     loadBackdrop(bd, info?.let { backdropOf(it) })
@@ -1749,9 +1764,25 @@ class MainActivity : AppCompatActivity() {
         ).filter { it.isNotBlank() }.joinToString("    ·    ")
     }
 
-    private fun epItem(s: Item, e: Episode) = Item(
-        MOVIE, "ep${e.id}", "${s.name} · S${e.season} E${e.num}", e.image.ifEmpty { s.logo }, s.name, e.url
-    )
+    /** « 00:42:13 » ou « 42:13 » en millisecondes ; 0 si le serveur n'annonce rien d'exploitable. */
+    private fun durMs(txt: String): Long {
+        val p = txt.trim().split(':').mapNotNull { it.trim().toLongOrNull() }
+        return when (p.size) {
+            3 -> (p[0] * 3600 + p[1] * 60 + p[2]) * 1000
+            2 -> (p[0] * 60 + p[1]) * 1000
+            else -> 0L
+        }
+    }
+
+    private fun epItem(s: Item, e: Episode): Item {
+        // le serveur annonce souvent la durée : on la garde, sinon la barre d'avancement ment
+        if (getDur(e.url) <= 0) durMs(e.duration).takeIf { it > 0 }?.let {
+            prefs.edit().putLong("dur:${pkey(e.url)}", it).apply()
+        }
+        return Item(
+            MOVIE, "ep${e.id}", "${s.name} · S${e.season} E${e.num}", e.image.ifEmpty { s.logo }, s.name, e.url
+        )
+    }
 
     // ---- Épisode suivant : ne pas subir deux minutes de générique ----
     private var epSeries: Item? = null                        // la série dont on lit un épisode
@@ -1773,9 +1804,14 @@ class MainActivity : AppCompatActivity() {
         val c = current ?: return
         val connu = prefs.getLong(introKey(c), 0)
         val pos = player.currentPosition
-        val cible = if (connu > 0 && pos < connu) connu else pos + if (connu > 0) 30_000 else 90_000
+        val dur = player.duration.takeIf { it > 0 } ?: getDur(c.url)
+        var cible = if (connu > 0 && pos < connu) connu else pos + if (connu > 0) 30_000 else 90_000
+        // jamais propulsé à la fin : un saut trop long déclencherait l'épisode suivant
+        if (dur > 0) cible = cible.coerceAtMost(dur - 60_000)
+        if (cible <= pos) return
         player.seekTo(cible)
-        prefs.edit().putLong(introKey(c), cible).apply()
+        // on ne retient que ce qui ressemble vraiment à un générique de début
+        if (cible <= 300_000) prefs.edit().putLong(introKey(c), cible).apply()
         introPrompt = false
         introDone = true
         showStatus("Générique passé — ${fmtTime(cible)}", 3_000)
@@ -1850,16 +1886,18 @@ class MainActivity : AppCompatActivity() {
             if (!c.id.startsWith("ep")) { ui.postDelayed(this, 10_000); return }
             // début d'épisode : on propose de passer le générique, sans jamais le faire tout seul
             val pos = player.currentPosition
-            if (!introDone && nextEp == null && pos in 5_000..300_000) {
+            if (!introDone && nextEp == null && pos in 5_000..120_000) {
                 if (!introPrompt) {
                     introPrompt = true
-                    showStatus("Passer l'intro — appuie sur OK", 0)
+                    showStatus("Passer l'intro — appuie sur OK", 12_000)
+                    // au-delà, OK retrouve son rôle normal : pause et informations
+                    ui.postDelayed({ introPrompt = false }, 12_000)
                 }
             } else if (introPrompt) {
                 introPrompt = false
                 status.visibility = View.GONE
             }
-            val d = player.duration
+            val d = player.duration.takeIf { it > 0 } ?: getDur(c.url)
             val reste = if (d > 0) d - player.currentPosition else Long.MAX_VALUE
             if (reste in 1..75_000) {
                 if (nextEp == null) followingEpisode(c)?.let {
@@ -1875,11 +1913,13 @@ class MainActivity : AppCompatActivity() {
 
     /** Premier épisode pas encore terminé de la saison affichée. */
     private fun nextEpisode(): Episode? {
-        val eps = seasons[curSeason] ?: return null
-        // un épisode terminé ne doit jamais être reproposé comme « le prochain »
-        return eps.firstOrNull { !isDone(it.url) && progressOf(it.url) >= 0.01f }
-            ?: eps.firstOrNull { !isDone(it.url) }
-            ?: eps.firstOrNull()
+        // la saison affichée d'abord, puis les autres dans l'ordre : une saison finie ne doit pas
+        // ramener au tout premier épisode de la série
+        val ordered = (listOf(curSeason) + seasons.keys.filter { it != curSeason }.sorted())
+            .mapNotNull { seasons[it] }.flatten()
+        return ordered.firstOrNull { !isDone(it.url) && progressOf(it.url) >= 0.01f }
+            ?: ordered.firstOrNull { !isDone(it.url) }
+            ?: ordered.firstOrNull()
     }
 
     private fun refreshDetailButtons() {
@@ -1929,7 +1969,7 @@ class MainActivity : AppCompatActivity() {
         val p = getPos(url)
         val d = getDur(url)
         // sans durée connue, on reprend quand même : c'est le cas de beaucoup de flux
-        return if (p > 15_000 && (d <= 0L || p < d * 0.95)) p else 0
+        return if (p > 15_000 && (d <= 0L || p < d * DONE_AT)) p else 0
     }
 
     private fun progressOf(url: String): Float {
@@ -1945,6 +1985,8 @@ class MainActivity : AppCompatActivity() {
     private fun saveProgress() {
         val c = current ?: return
         if (c.kind == LIVE) return
+        // déjà vu : ne jamais réécrire une position de fin, sinon la reprise repartirait du générique
+        if (doneFlag(c.url)) return
         val p = player.currentPosition
         if (p < 10_000) return
         val d = player.duration
@@ -1992,6 +2034,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        else if (item.kind != LIVE) { epSeries = null; epAll = emptyMap() }
         nextEp = null
         introPrompt = false
         introDone = false
@@ -2029,6 +2072,8 @@ class MainActivity : AppCompatActivity() {
             player.setMediaItem(mi.build())
         } else {
             val pos = if (start >= 0) start else if (prefs.getBoolean("resume", true)) resumePos(item.url) else 0L
+            // relecture depuis le début : ce n'est plus un contenu « vu », il doit repartir à zéro
+            if (pos <= 0L) clearDone(item.url)
             player.setMediaItem(mi.build(), pos)
             if (pos > 0) showStatus("Reprise à ${fmtTime(pos)}")
         }
@@ -2203,8 +2248,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun seek(ms: Long) {
         val d = player.duration
-        if (d <= 0) return
-        player.seekTo((player.currentPosition + ms).coerceIn(0, d))
+        // durée inconnue (flux .ts, replay) : on se déplace quand même, sans borne haute
+        if (d <= 0) player.seekTo((player.currentPosition + ms).coerceAtLeast(0))
+        else player.seekTo((player.currentPosition + ms).coerceIn(0, d))
         showOsd()
     }
 
