@@ -1691,6 +1691,30 @@ class MainActivity : AppCompatActivity() {
     private var epAll: Map<Int, List<Episode>> = emptyMap()    // ses saisons, gardées pour l'enchaînement
     private var nextEp: Item? = null                           // épisode suivant proposé à l'écran
 
+    // ---- Passer le générique : jamais automatique, c'est toi qui appuies ----
+    private var introPrompt = false   // la proposition est à l'écran
+    private var introDone = false     // déjà passé sur cet épisode
+
+    private fun introKey(c: Item) = "intro:${c.group}"
+
+    /**
+     * Premier appui sur une série inconnue : on avance de 90 secondes et on retient ce point.
+     * Les appuis suivants ajoutent 30 secondes et corrigent la mémoire. Sur les épisodes
+     * d'après, un seul appui amène directement au bon endroit.
+     */
+    private fun skipIntro() {
+        val c = current ?: return
+        val connu = prefs.getLong(introKey(c), 0)
+        val pos = player.currentPosition
+        val cible = if (connu > 0 && pos < connu) connu else pos + if (connu > 0) 30_000 else 90_000
+        player.seekTo(cible)
+        prefs.edit().putLong(introKey(c), cible).apply()
+        introPrompt = false
+        introDone = true
+        showStatus("Générique passé — ${fmtTime(cible)}", 3_000)
+        trace("skipIntro ${c.group} -> $cible")
+    }
+
     /** L'épisode qui suit celui en cours : le suivant de la saison, sinon le premier de la saison d'après. */
     private fun followingEpisode(c: Item): Item? {
         val s = epSeries ?: return null
@@ -1726,6 +1750,17 @@ class MainActivity : AppCompatActivity() {
             if (c == null || c.kind == LIVE) return
             saveProgress()
             if (!c.id.startsWith("ep")) { ui.postDelayed(this, 10_000); return }
+            // début d'épisode : on propose de passer le générique, sans jamais le faire tout seul
+            val pos = player.currentPosition
+            if (!introDone && nextEp == null && pos in 5_000..300_000) {
+                if (!introPrompt) {
+                    introPrompt = true
+                    showStatus("Passer l'intro — appuie sur OK", 0)
+                }
+            } else if (introPrompt) {
+                introPrompt = false
+                status.visibility = View.GONE
+            }
             val d = player.duration
             val reste = if (d > 0) d - player.currentPosition else Long.MAX_VALUE
             if (reste in 1..75_000) {
@@ -1839,6 +1874,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         nextEp = null
+        introPrompt = false
+        introDone = false
         ui.removeCallbacks(endTick)
         if (item.kind != LIVE) ui.postDelayed(endTick, 10_000)
         current = item
@@ -2128,6 +2165,7 @@ class MainActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_MEDIA_NEXT -> { if (!playNextEpisode()) showOsd(); return true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     if (nextEp != null) { playNextEpisode(); return true }
+                    if (introPrompt) { skipIntro(); return true }
                     if (vod) { if (player.isPlaying) player.pause() else player.play() }
                     showOsd(); return true
                 }
