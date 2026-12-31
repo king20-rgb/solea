@@ -57,6 +57,8 @@ class MainActivity : AppCompatActivity() {
         const val RECENT = "🕘 Récents"
         const val CONT = "▶ Continuer"
         const val SEARCH = 3
+        /** En dessous de ce nombre d'entrées, le fichier de préférences ne coûte rien : on n'y touche pas. */
+        const val PRUNE_FROM = 200
         const val DEFAULT_URL = "https://iptv-org.github.io/iptv/countries/fr.m3u"
         val ADULT = Regex("adult|xxx|\\+18|18\\+|porn", RegexOption.IGNORE_CASE)
         val PALETTE = intArrayOf(   // teintes sourdes, une par chaîne ou affiche sans image
@@ -480,6 +482,8 @@ class MainActivity : AppCompatActivity() {
         recentItems += readItems("recentItems")
         locked += prefs.getStringSet("locked", emptySet()) ?: emptySet()
         adultAllowed += prefs.getStringSet("adultAllowed", emptySet()) ?: emptySet()
+        // après les favoris et les récents : l'élagage a besoin de savoir ce qui est encore à portée
+        pruneProgress()
 
         setupPlayer()
         setupHeaders()
@@ -624,7 +628,9 @@ class MainActivity : AppCompatActivity() {
         val auto = prefs.getBoolean("reminderAuto", true)
         if (!auto) { toast("« $titre » commence sur ${c.name}"); return true }
         toast("« $titre » commence sur ${c.name} — on y va")
-        ui.postDelayed({ play(c); goFull() }, 6_000)
+        // six secondes pour laisser le temps de lire : d'ici là l'app peut avoir été quittée, et une
+        // lecture lancée en arrière-plan occuperait le créneau de l'abonnement sans écran pour la voir
+        ui.postDelayed({ if (aLEcran) { play(c); goFull() } }, 6_000)
         return true
     }
 
@@ -1477,6 +1483,68 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putBoolean("done:${pkey(url)}", true)
             .remove("pos:${pkey(url)}").remove("pos:${pkeyShort(url)}").remove("pos:$url").apply()
     }
+
+    /**
+     * Ménage au démarrage. Pourquoi : chaque film ou épisode ouvert laisse derrière lui une
+     * position, une durée et parfois un marquage « vu », et rien ne les effaçait jamais.
+     * SharedPreferences relit tout le fichier au lancement de l'app : sur un Fire TV Stick, les
+     * entrées mortes se paient en temps de démarrage, à chaque ouverture.
+     *
+     * On ne retire que ce que plus aucun écran ne peut lire. Une barre jaune qui disparaît ou une
+     * reprise qui repart du générique seraient bien pires qu'un fichier un peu gros : tout ce qui
+     * touche aux récents, aux favoris, au dernier film et à la dernière chaîne est protégé en
+     * bloc, et les marquages « vu » ne sont jamais touchés — ce sont eux, et eux seuls, qui disent
+     * quel épisode reste à voir d'une série dont les épisodes sont sortis des récents depuis
+     * longtemps.
+     */
+    private fun pruneProgress() {
+        val all = prefs.all
+        if (all.size < PRUNE_FROM) return
+        // ce qui reste à portée de l'utilisateur, ramené à la famille de clés (les trois formes
+        // successives désignent le même contenu : getPos et getDur les lisent toutes les trois)
+        val vivants = HashSet<String>()
+        val groupes = HashSet<String>()
+        for (i in favItems.values + recentItems + listOfNotNull(lastVod(), lastLive(), current)) {
+            if (i.url.isNotEmpty()) { vivants += famille(pkey(i.url)); vivants += famille(i.url) }
+            groupes += i.group
+            if (i.kind == SERIES) groupes += i.name
+        }
+        // positions et marquages réellement présents, quelle que soit la forme de leur clé
+        val avecPos = HashSet<String>()
+        val vus = HashSet<String>()
+        for (k in all.keys) {
+            if (k.startsWith("pos:")) avecPos += famille(k.removePrefix("pos:"))
+            else if (k.startsWith("done:")) vus += famille(k.removePrefix("done:"))
+        }
+        val e = prefs.edit()
+        var n = 0
+        for (k in all.keys) {
+            val garder = when {
+                k.startsWith("dur:") -> {
+                    val f = famille(k.removePrefix("dur:"))
+                    // une durée sans position ni « vu » n'est lue par personne : la reprise, la barre
+                    // d'avancement et « épisode suivant » partent tous de la position. Et le serveur
+                    // la réannonce dès qu'on rouvre le contenu.
+                    f in vivants || f in avecPos || f in vus
+                }
+                k.startsWith("pos:") -> {
+                    val f = famille(k.removePrefix("pos:"))
+                    // position éclipsée par un « vu » : ni resumePos ni progressOf ne la regarderont
+                    // plus, tous deux s'arrêtent au marquage
+                    f in vivants || f !in vus
+                }
+                // repère de générique d'une série qu'on ne suit plus : un seul appui le réapprend
+                k.startsWith("intro:") -> k.removePrefix("intro:") in groupes
+                else -> true
+            }
+            if (!garder) { e.remove(k); n++ }
+        }
+        if (n > 0) { e.apply(); trace("prune $n/${all.size}") }
+    }
+
+    /** Les trois formes de clé d'un même contenu ramenées à un seul identifiant, pour les compter ensemble. */
+    private fun famille(cle: String): String =
+        if (cle.contains("://")) pkeyShort(cle) else cle.substringAfter('|')
 
     /**
      * À reprendre : films et épisodes commencés, pas terminés, du plus récent au plus ancien,
@@ -2460,8 +2528,21 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** Vrai entre onStart et onStop : l'app est bien devant l'utilisateur. */
+    private var aLEcran = false
+
     override fun onStart() {
         super.onStart()
+        aLEcran = true
+        // Les trois minuteurs de fond ne servent qu'à ce qui est à l'écran : l'heure des en-têtes,
+        // la barre d'avancement et les rappels du guide (qui basculent sur la chaîne, ce qui n'a
+        // aucun sens app fermée). On les relance ici et on les coupe dans onStop, plutôt que de
+        // réveiller la box toutes les deux secondes pendant des jours.
+        // removeCallbacks avant chaque postDelayed : onCreate les a déjà lancés au premier
+        // démarrage, et sans cela chaque passage en veille doublerait la cadence.
+        ui.removeCallbacks(clockTick); clockTick.run()
+        ui.removeCallbacks(progressTick); ui.postDelayed(progressTick, 2_000)
+        ui.removeCallbacks(reminderTick); ui.postDelayed(reminderTick, 30_000)
         if (screen == "player" || (screen == "browse" && mode == LIVE)) {
             if (current != null) {
                 if (current?.kind == LIVE) player.seekToDefaultPosition()   // revient au direct
@@ -2476,12 +2557,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        aLEcran = false
         saveProgress()
         // plus de lecture : rien à surveiller en arrière-plan, inutile de réveiller la box toutes les dix secondes
         ui.removeCallbacks(endTick)
         ui.removeCallbacks(introTimeout)
         ui.removeCallbacks(watchdog)
         ui.removeCallbacks(zapGo)
+        // rien de tout cela n'est visible app fermée ; onStart les relance, et un rappel manqué
+        // pendant la veille est rattrapé par checkReminders, qui prévient même en retard
+        ui.removeCallbacks(clockTick)
+        ui.removeCallbacks(progressTick)
+        ui.removeCallbacks(reminderTick)
         zapNum = ""
         // un simple pause laisserait la connexion ouverte : sur un abonnement à un seul écran,
         // le créneau resterait occupé après la sortie de l'app, et plus rien ne se lancerait ailleurs
