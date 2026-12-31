@@ -1168,8 +1168,14 @@ class MainActivity : AppCompatActivity() {
         r.findViewById<TextView>(R.id.home_live_count).text = count(LIVE, "chaînes", "Aucune chaîne")
 
         // bandeau « Reprendre » : le dernier programme regardé
-        // ce qu'on propose de reprendre : la dernière chose commencée et pas finie
-        val h = inProgress().firstOrNull() ?: recentItems.firstOrNull { it.kind == LIVE }
+        // Ce qu'on propose de reprendre : d'abord un film ou un épisode commencé et pas fini,
+        // puis le dernier film ou épisode ouvert même sans position, et seulement en dernier
+        // recours une chaîne — on ne veut pas voir W9 à la place de sa série.
+        val h = inProgress().firstOrNull()
+            ?: recentItems.firstOrNull {
+                it.kind == MOVIE && !it.id.startsWith("replay") && !isDone(it.url)
+            }
+            ?: recentItems.firstOrNull { it.kind == LIVE }
         val bloc = r.findViewById<View>(R.id.hero_block)
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val hello = if (hour in 5..17) "Bonjour" else "Bonsoir"
@@ -1694,11 +1700,17 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    /** Pendant la fin d'un épisode, on propose le suivant au lieu de laisser défiler le générique. */
+    /**
+     * Toutes les 10 secondes pendant un film ou un épisode : on note où on en est, et on
+     * propose l'épisode suivant quand le générique arrive. Noter en continu est indispensable :
+     * si la box est débranchée ou l'app tuée, rien ne prévient, et la position serait perdue.
+     */
     private val endTick = object : Runnable {
         override fun run() {
             val c = current
-            if (c == null || c.kind != MOVIE || !c.id.startsWith("ep")) return
+            if (c == null || c.kind == LIVE) return
+            saveProgress()
+            if (!c.id.startsWith("ep")) { ui.postDelayed(this, 10_000); return }
             val d = player.duration
             val reste = if (d > 0) d - player.currentPosition else Long.MAX_VALUE
             if (reste in 1..75_000) {
@@ -1709,7 +1721,7 @@ class MainActivity : AppCompatActivity() {
             } else if (reste > 75_000) {
                 nextEp = null
             }
-            ui.postDelayed(this, 5_000)
+            ui.postDelayed(this, 10_000)
         }
     }
 
@@ -1790,7 +1802,7 @@ class MainActivity : AppCompatActivity() {
         }
         nextEp = null
         ui.removeCallbacks(endTick)
-        if (item.kind == MOVIE && item.id.startsWith("ep")) ui.postDelayed(endTick, 5_000)
+        if (item.kind != LIVE) ui.postDelayed(endTick, 10_000)
         current = item
         stalls = 0
         droppedFrames = 0
