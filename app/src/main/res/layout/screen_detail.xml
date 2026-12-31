@@ -9,6 +9,7 @@
         <include layout="@layout/header" />
         <View android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
         <TextView android:id="@+id/d_title" style="@style/T.Bold" android:layout_width="600dp" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="2" android:textSize="40sp" />
+        <ProgressBar android:id="@+id/d_prog" style="?android:attr/progressBarStyleHorizontal" android:layout_width="320dp" android:layout_height="4dp" android:layout_marginTop="12dp" android:max="100" android:progressDrawable="@drawable/progress" android:visibility="gone" />
         <TextView android:id="@+id/d_meta" style="@style/T.Semi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:textColor="@color/gold" android:textSize="14sp" />
         <TextView android:id="@+id/d_plot" style="@style/T" android:layout_width="560dp" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:ellipsize="end" android:lineSpacingExtra="3dp" android:maxLines="4" android:textColor="#D5D9E2" />
         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:clipChildren="false">

@@ -1132,16 +1132,29 @@ class MainActivity : AppCompatActivity() {
         r.findViewById<View>(R.id.resume_row).visibility = if (inProg.isEmpty()) View.GONE else View.VISIBLE
         resume.removeAllViews()
         for (item in inProg) {
-            val tile = TextView(this).apply {
+            val titre = TextView(this).apply {
                 text = item.name
                 setTextColor(col(R.color.ink))
                 textSize = 15f
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            // chaque tuile montre aussi où on en est : la barre jaune doit se voir partout
+            val barre = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = (progressOf(item.url) * 100).toInt()
+                progressDrawable = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.progress)
+            }
+            val tile = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
                 setPadding(dp(14f).toInt(), dp(12f).toInt(), dp(14f).toInt(), dp(12f).toInt())
                 setBackgroundResource(R.drawable.hero_card_bg)
                 isFocusable = true
-                setOnFocusChangeListener { _, f -> setTextColor(if (f) col(R.color.onsun) else col(R.color.ink)) }
+                addView(titre, android.widget.LinearLayout.LayoutParams(-1, -2))
+                addView(barre, android.widget.LinearLayout.LayoutParams(-1, dp(4f).toInt()).apply {
+                    topMargin = dp(8f).toInt()
+                })
+                setOnFocusChangeListener { _, f -> titre.setTextColor(if (f) col(R.color.onsun) else col(R.color.ink)) }
                 // sans goFull(), la lecture démarrait en restant sur l'aperçu caché : du son et un écran noir
                 setOnClickListener { play(item); goFull() }
             }
@@ -1746,6 +1759,12 @@ class MainActivity : AppCompatActivity() {
             restart.visibility = if (resume) View.VISIBLE else View.GONE
         }
         r.findViewById<TextView>(R.id.d_fav).text = if (d.favKey in favs) "★  Dans mes favoris" else "☆  Favori"
+        // la barre jaune se voit aussi sur la fiche, film ou série, quel que soit le chemin emprunté
+        val dp0 = if (d.kind == SERIES) seriesProgress(d) else progressOf(d.url)
+        r.findViewById<ProgressBar>(R.id.d_prog).apply {
+            progress = (dp0 * 100).toInt()
+            visibility = if (d.kind != LIVE && dp0 > 0.01f) View.VISIBLE else View.GONE
+        }
     }
 
     // ======================= Lecture =======================
