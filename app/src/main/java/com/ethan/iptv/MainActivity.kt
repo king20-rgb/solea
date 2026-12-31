@@ -101,6 +101,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Les chaînes utilisables pour chercher par numéro, par identifiant ou par nom. */
     private fun channels(): List<Item> = if (live.isNotEmpty()) live else liveAll
+
+    /** Numéro imposé par l'app : la même table sert à l'affichage et au zapping. */
+    private var liveNums: Map<String, Int> = emptyMap()
+    private fun numOf(c: Item): Int = liveNums[c.favKey] ?: 0
     private var movies: List<Item> = emptyList()
     private var series: List<Item> = emptyList()
     private var catList: Map<Int, List<Cat>> = emptyMap()
@@ -565,7 +569,7 @@ class MainActivity : AppCompatActivity() {
         val s = reminders()
         val k = reminderKey(c, p)
         if (s.remove(k)) toast("Rappel retiré")
-        else { s += k; toast("Rappel posé : « ${p.title} » à ${hhmm.format(Date(p.start))} sur ${c.name}") }
+        else { s += k; toast("Rappel posé : « ${p.title} » à ${hhmm.format(Date(p.start))} sur ${c.name} — garde Soléa ouvert") }
         prefs.edit().putStringSet("reminders", s).apply()
         epgRows.adapter?.notifyDataSetChanged()
     }
@@ -586,9 +590,13 @@ class MainActivity : AppCompatActivity() {
         for (k in s.toList()) {
             val p = k.split("|")
             val debut = p.getOrNull(1)?.toLongOrNull()
-            if (p.size < 3 || debut == null || now > debut + 600_000) { s.remove(k); change = true; continue }
+            if (p.size < 3 || debut == null) { s.remove(k); change = true; continue }
+            // l'émission est finie depuis longtemps : on oublie
+            if (now > debut + 7_200_000L) { s.remove(k); change = true; continue }
             if (now >= debut - 30_000) {
                 s.remove(k); change = true
+                // box rallumée en retard : on le dit, au lieu d'effacer le rappel sans un mot
+                if (now > debut + 600_000) toast("« ${p[2]} » a commencé à ${hhmm.format(Date(debut))}")
                 fireReminder(p[0], p[2])
             }
         }
@@ -596,7 +604,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun fireReminder(favKey: String, titre: String) {
-        val c = channels().firstOrNull { it.favKey == favKey } ?: return
+        val c = channels().firstOrNull { it.favKey == favKey }?.takeIf(::visible) ?: return
         trace("reminder ${c.name} $titre")
         val auto = prefs.getBoolean("reminderAuto", true)
         if (!auto) { toast("« $titre » commence sur ${c.name}"); return }
@@ -1050,16 +1058,20 @@ class MainActivity : AppCompatActivity() {
                     }
                     xt = x
                     cache.clear(); epgShort.clear(); epgAsked.clear()
+                    // on change de compte : plus rien de l'ancien, et tout chargement en vol est périmé
+                    liveAll = emptyList(); liveNums = emptyMap()
+                    val gen = ++liveGen
                     if (lg != null) {
                         accountInfo = lg.info
                         expiry = lg.expiry
-                        live = emptyList(); liveAll = emptyList(); movies = emptyList(); series = emptyList()
+                        live = emptyList(); movies = emptyList(); series = emptyList()
                         catList = mapOf(LIVE to lg.live, MOVIE to lg.vod, SERIES to lg.series)
                     } else if (pl != null) {
                         accountInfo = ""
                         expiry = ""
                         live = pl.items.filter { it.kind == LIVE }
                         live.forEachIndexed { i, c -> c.num = i + 1 }
+                        liveNums = live.associate { it.favKey to it.num }
                         movies = pl.items.filter { it.kind == MOVIE }
                         series = pl.items.filter { it.kind == SERIES }
                         catList = listOf(LIVE, MOVIE, SERIES).associateWith { k ->
@@ -1084,13 +1096,24 @@ class MainActivity : AppCompatActivity() {
                     if (epgUrl.isNotEmpty() && live.isNotEmpty()) loadEpg(epgUrl)
                     // chargée en fond : le zapping par numéro et les rappels en ont besoin
                     if (lg != null) {
-                        val gen = ++liveGen
-                        thread {
-                            val all = try { x.allLive() } catch (e: Exception) { emptyList() }
-                            runOnUiThread {
-                                if (gen == liveGen) { liveAll = all; trace("liveAll=${all.size}") }
+                        fun charger(essai: Int) {
+                            thread {
+                                val all = try { x.allLive() } catch (e: Exception) { trace("liveAll ko $e"); null }
+                                runOnUiThread {
+                                    if (gen != liveGen) return@runOnUiThread
+                                    if (all == null) {
+                                        // réseau capricieux : on retente, au lieu de rester vide pour toujours
+                                        if (essai < 3) ui.postDelayed({ if (gen == liveGen) charger(essai + 1) }, 15_000L * essai)
+                                    } else {
+                                        liveAll = all
+                                        liveNums = all.associate { it.favKey to it.num }
+                                        trace("liveAll=${all.size}")
+                                        if (screen == "browse" && mode == LIVE) listView.adapter?.notifyDataSetChanged()
+                                    }
+                                }
                             }
                         }
+                        charger(1)
                     }
                 }
             } catch (e: Exception) {
@@ -1771,10 +1794,14 @@ class MainActivity : AppCompatActivity() {
             // la position prime : c'est la numérotation qu'on impose et qu'on affiche
             else -> dispo.getOrNull(n - 1) ?: dispo.firstOrNull { it.num == n }
         }
-        if (c == null) showStatus(
-            if (dispo.isEmpty()) "Liste des chaînes pas encore chargée, réessaie dans un instant"
-            else "Aucune chaîne au numéro $n", 2_500)
-        else { play(c); goFull() }
+        when {
+            c == null -> showStatus(
+                if (dispo.isEmpty()) "Liste des chaînes pas encore chargée, réessaie dans un instant"
+                else "Aucune chaîne au numéro $n", 2_500)
+            // on ne filtre pas la liste, sinon les numéros se décalent : on refuse l'accès
+            !visible(c) -> showStatus("« ${c.name} » est verrouillée par le contrôle parental", 3_000)
+            else -> { play(c); goFull() }
+        }
     }
 
     /** Chiffre tapé pendant le direct : on attend une seconde et demie au cas où il y en ait un autre. */
@@ -2149,7 +2176,8 @@ class MainActivity : AppCompatActivity() {
         r.findViewById<ImageView>(R.id.o_logo).load(c.logo.ifEmpty { null })
         if (c.kind == LIVE) {
             val (now, next) = nowNext(c)
-            line.text = "${c.num}  ·  " + (now?.let { "${hhmm.format(Date(it.start))} – ${hhmm.format(Date(it.stop))}" } ?: "En direct")
+            line.text = (numOf(c).takeIf { it > 0 }?.let { "$it  ·  " } ?: "") +
+                (now?.let { "${hhmm.format(Date(it.start))} – ${hhmm.format(Date(it.stop))}" } ?: "En direct")
             title.text = c.name + (now?.let { "  ·  ${it.title}" } ?: "")
             bar.progress = now?.let { ((System.currentTimeMillis() - it.start) * 1000 / (it.stop - it.start).coerceAtLeast(1)).toInt() } ?: 0
             bar.visibility = if (now != null) View.VISIBLE else View.INVISIBLE
@@ -2184,11 +2212,12 @@ class MainActivity : AppCompatActivity() {
         val cur = current
         // comparaison par favKey : le même flux lu par deux chemins n'est pas forcément le même objet
         val list = when {
-            cur != null && shown.contains(cur) -> shown
+            // les résultats de recherche mélangent chaînes, films et séries
+            cur != null && shown.any { it.favKey == cur.favKey } -> shown.filter { it.kind == LIVE }
             cur != null -> cache.values.firstOrNull { l -> l.any { it.favKey == cur.favKey } }
                 ?.filter(::visible) ?: channels().filter(::visible)
             else -> channels().filter(::visible)
-        }
+        }.ifEmpty { channels().filter(::visible) }
         if (list.isEmpty()) return
         val i = list.indexOfFirst { it.favKey == current?.favKey }
         play(list[if (i < 0) 0 else ((i + step) % list.size + list.size) % list.size])
@@ -2421,9 +2450,8 @@ class MainActivity : AppCompatActivity() {
                     val all = parts.filterNotNull().flatten()
                     searchResults = all
                     trace("search $label n=${found.size}")
-                    if (all.isNotEmpty()) {
-                        if (mode == SEARCH && screen == "browse") selectCat(curCat, false) else openBrowse(SEARCH)
-                    }
+                    if (mode == SEARCH && screen == "browse") selectCat(curCat, false)
+                    else if (all.isNotEmpty()) openBrowse(SEARCH)
                     if (waiting > 0) {
                         showStatus("Recherche de « $q » : encore ${waiting} liste(s)…", 0)
                     } else {
@@ -3103,7 +3131,7 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
             val c = shown[position]
             val v = h.itemView
-            v.findViewById<TextView>(R.id.ch_num).text = c.num.toString()
+            v.findViewById<TextView>(R.id.ch_num).text = numOf(c).takeIf { it > 0 }?.toString() ?: "–"
             v.findViewById<TextView>(R.id.ch_name).text = c.name
             v.findViewById<TextView>(R.id.ch_now).text =
                 nowNext(c).first?.let { "${hhmm.format(Date(it.start))}  ${it.title}" } ?: c.group

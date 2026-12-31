@@ -233,11 +233,14 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
     fun search(kind: Int, query: String, max: Int = 150): List<Item> {
         val out = ArrayList<Item>()
         val words = query.lowercase().split(' ').filter { it.isNotBlank() }
-        Net.readArray("$api&action=${action(kind)}", FIELDS) { m ->
-            if (out.size < max) {
+        try {
+            Net.readArray("$api&action=${action(kind)}", FIELDS) { m ->
+                if (out.size >= max) throw StopReading   // inutile de lire la suite du catalogue
                 val n = (m["name"] ?: "").lowercase()
                 if (words.all { n.contains(it) }) toItem(kind, m)?.let { out += it }
             }
+        } catch (e: Exception) {
+            if (e !== StopReading) throw e
         }
         return out
     }
