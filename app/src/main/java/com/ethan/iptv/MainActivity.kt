@@ -130,7 +130,10 @@ class MainActivity : AppCompatActivity() {
      */
     private val cache = java.util.concurrent.ConcurrentHashMap<String, List<Item>>()
     private val epgShort = HashMap<String, List<Prog>>()
-    private val epgAsked = HashSet<String>()
+    /** Dernière interrogation du guide court, par chaîne : un guide périmé doit pouvoir être redemandé. */
+    private val epgAskedAt = HashMap<String, Long>()
+    /** Lien XMLTV à charger dès que la liste complète des chaînes sera arrivée (comptes Xtream). */
+    private var epgUrlPending = ""
     private var epgShown: Item? = null
     private var searchResults: List<Item> = emptyList()
     private var loadGen = 0
@@ -1109,7 +1112,7 @@ class MainActivity : AppCompatActivity() {
                         return@runOnUiThread
                     }
                     xt = x
-                    cache.clear(); epgShort.clear(); epgAsked.clear()
+                    cache.clear(); epgShort.clear(); epgAskedAt.clear(); epgUrlPending = ""
                     // on change de compte : plus rien de l'ancien, et tout chargement en vol est périmé.
                     // loadGen protège les catégories et la recherche : sans lui, un chargement de
                     // l'ancien compte revenait remplir le cache du nouveau, avec ses propres flux.
@@ -1147,9 +1150,14 @@ class MainActivity : AppCompatActivity() {
                         // jamais de reprise automatique sur une chaîne verrouillée : personne n'est là pour le code
                         lastLive()?.takeIf(::visible)?.let { play(it); goFull() }
                     }
-                    // M3U : guide XMLTV complet. Xtream : guide court chaîne par chaîne (le XMLTV peut peser des centaines de Mo).
+                    // M3U : guide XMLTV complet, les chaînes sont déjà là. Xtream : `live` reste vide,
+                    // le XMLTV n'est chargé qu'une fois la liste complète arrivée en fond (plus bas),
+                    // sans quoi ses clés seraient vides et il ne garderait aucun programme.
                     val epgUrl = p.epg.ifEmpty { pl?.epgUrl ?: "" }
-                    if (epgUrl.isNotEmpty() && live.isNotEmpty()) loadEpg(epgUrl)
+                    if (epgUrl.isNotEmpty()) {
+                        if (live.isNotEmpty()) loadEpg(epgUrl)
+                        else if (lg != null) epgUrlPending = epgUrl
+                    }
                     // chargée en fond : le zapping par numéro et les rappels en ont besoin
                     if (lg != null) {
                         fun charger(essai: Int) {
@@ -1163,6 +1171,7 @@ class MainActivity : AppCompatActivity() {
                                         else {
                                             // le dire franchement : sans cette liste, ni numéros ni rappels
                                             liveFailed = true
+                                            epgUrlPending = ""
                                             showStatus("Liste complète des chaînes indisponible : le zapping par numéro " +
                                                 "et les rappels ne fonctionneront pas. Vérifie la connexion puis rouvre Soléa.", 8_000)
                                         }
@@ -1171,6 +1180,12 @@ class MainActivity : AppCompatActivity() {
                                         liveAll = all
                                         liveNums = all.associate { it.favKey to it.num }
                                         trace("liveAll=${all.size}")
+                                        // la liste est là : le lien du guide TV peut enfin servir
+                                        if (epgUrlPending.isNotEmpty()) {
+                                            val u = epgUrlPending
+                                            epgUrlPending = ""
+                                            loadEpg(u)
+                                        }
                                         if (all.size >= 20000) showStatus(
                                             "Catalogue très grand : seules les ${all.size} premières chaînes ont un numéro.", 6_000)
                                         if (screen == "browse" && mode == LIVE) listView.adapter?.notifyDataSetChanged()
@@ -1199,15 +1214,34 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * Charge le guide XMLTV et ne garde que les chaînes de la playlist. `channels()` et non `live` :
+     * en Xtream les chaînes arrivent dans `liveAll`, et avec `live` les clés étaient toutes vides.
+     */
     private fun loadEpg(url: String) {
-        val keys = live.map { it.key }.toHashSet()
+        val keys = channels().map { it.key }.toHashSet()
+        if (keys.isEmpty()) {
+            trace("epg keys=0")
+            showStatus("Guide TV : la liste des chaînes n'est pas encore chargée, réessaie dans un instant.", 6_000)
+            return
+        }
+        val gen = liveGen
         thread {
             try {
                 val map = Net.open(url).use { Epg.load(it, keys) }
                 runOnUiThread {
+                    // playlist changée entre-temps : ce guide-là n'est plus le bon
+                    if (gen != liveGen) return@runOnUiThread
                     epg = map
+                    trace("epg channels=${map.size}/${keys.size}")
+                    // un guide qui se charge sans correspondre à aucune chaîne ressemblait
+                    // exactement à un guide absent : on le dit, sinon le lien semble ignoré
+                    if (map.isEmpty()) showStatus(
+                        "Guide TV chargé, mais aucune de tes chaînes n'y figure : ce lien XMLTV ne " +
+                            "correspond pas à cette playlist.", 12_000)
                     if (screen == "browse") listView.adapter?.notifyDataSetChanged()
                     if (screen == "home") refreshHome()
+                    if (screen == "epg") epgRows.adapter?.notifyDataSetChanged()
                 }
             } catch (e: Exception) {
                 runOnUiThread { toast("Guide TV indisponible (${e.message})") }
@@ -1685,13 +1719,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun epgOf(c: Item): List<Prog> =
-        if (xt != null) epgShort[c.id].orEmpty() else epg[c.key].orEmpty()
+    /**
+     * Programmes d'une chaîne : le guide XMLTV d'abord (lien donné dans les Réglages, valable
+     * aussi pour un compte Xtream), le guide court du panel seulement à défaut.
+     */
+    private fun epgOf(c: Item): List<Prog> {
+        val xmltv = epg[c.key].orEmpty()
+        if (xt == null) return xmltv
+        // un XMLTV chargé la veille ne dit plus rien de l'heure courante : le guide court du
+        // panel, lui, vient d'être rafraîchi — on ne laisse pas le périmé masquer le frais
+        if (xmltv.isNotEmpty() && covers(xmltv)) return xmltv
+        return epgShort[c.id].orEmpty().ifEmpty { xmltv }
+    }
 
-    /** Xtream : demande le guide court d'une chaîne (une seule fois). */
+    /** Le guide gardé pour cette chaîne dit-il encore quelque chose de l'heure qui vient ? */
+    private fun covers(list: List<Prog>): Boolean {
+        val now = System.currentTimeMillis()
+        return list.any { it.stop > now }
+    }
+
+    /** Xtream : demande le guide court d'une chaîne, et le redemande quand il a vieilli. */
     private fun fetchEpg(c: Item) {
         val x = xt ?: return
-        if (c.kind != LIVE || !epgAsked.add(c.id)) return
+        if (c.kind != LIVE) return
+        // le lien XMLTV couvre déjà cette chaîne : inutile d'interroger le panel
+        if (covers(epg[c.key].orEmpty())) return
+        val last = epgAskedAt[c.id]
+        if (last != null) {
+            // Le guide court ne couvre que 8 à 16 h. Après une nuit il ne dit plus rien de
+            // l'heure courante et tout retombait sur le nom des chaînes jusqu'au changement de
+            // playlist : on le redemande, au plus une fois par quart d'heure. Une chaîne qui
+            // n'a jamais eu de guide n'est pas redemandée — ce serait une requête par affichage.
+            val prev = epgShort[c.id]
+            val perime = prev != null && prev.isNotEmpty() && !covers(prev)
+            if (!perime || System.currentTimeMillis() - last < 900_000L) return
+            trace("epgRefresh ${c.name}")
+        }
+        epgAskedAt[c.id] = System.currentTimeMillis()
         thread {
             // essaie chaque variante de la chaîne (identifiants séparés par des virgules) jusqu'à trouver des programmes
             val sids = (c.epgSid.split(",") + c.id).filter { it.isNotBlank() }.distinct()
@@ -1701,7 +1765,9 @@ class MainActivity : AppCompatActivity() {
                 if (l.isNotEmpty()) break
             }
             runOnUiThread {
-                epgShort[c.id] = l
+                // un rafraîchissement qui revient vide ne doit pas effacer le guide qu'on avait ;
+                // une première réponse vide, elle, est enregistrée pour arrêter « Chargement… »
+                if (l.isNotEmpty() || epgShort[c.id].isNullOrEmpty()) epgShort[c.id] = l
                 if (epgShown == c && screen == "browse") showEpg(c)
                 if (screen == "epg") {
                     val i = epgChannels.indexOf(c)

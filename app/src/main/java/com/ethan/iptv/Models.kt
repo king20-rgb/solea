@@ -7,8 +7,6 @@ import android.widget.FrameLayout
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
-import java.text.SimpleDateFormat
-import java.util.Locale
 
 const val LIVE = 0
 const val MOVIE = 1
@@ -269,12 +267,43 @@ object M3u {
 // ======================= Guide TV (XMLTV) =======================
 
 object Epg {
-    private val fmt = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
+    /**
+     * Horodatage XMLTV, dans toutes les formes rencontrées chez les fournisseurs :
+     * « 20270101203000 +0100 », « 20270101203000+0100 », « 20270101203000Z »,
+     * « 202701012030 » (précision à la minute), « 2027010120 », « 20270101 ».
+     * Le fuseau est facultatif, avec ou sans deux-points.
+     */
+    private val STAMP = Regex(
+        "^(\\d{4})(\\d{2})(\\d{2})(\\d{2})?(\\d{2})?(\\d{2})?\\s*(Z|[+-]\\d{2}:?\\d{2})?$",
+        RegexOption.IGNORE_CASE
+    )
 
+    /**
+     * Sans fuseau, la norme XMLTV dit « heure locale du diffuseur » : on prend donc celle de
+     * l'appareil, et non UTC — sinon tout le guide était décalé d'une à deux heures en France.
+     */
     private fun time(s: String?): Long {
         val t = s?.trim() ?: return 0L
+        val g = (STAMP.find(t) ?: return 0L).groupValues
+        val annee = g[1].toInt()
+        val mois = g[2].toInt()
+        val jour = g[3].toInt()
+        val heure = g[4].ifEmpty { "0" }.toInt()
+        val minute = g[5].ifEmpty { "0" }.toInt()
+        val seconde = g[6].ifEmpty { "0" }.toInt()
+        // un horodatage absurde est écarté, pas deviné : sans ce garde-fou « 20271301… » devenait
+        // janvier 2028 et plantait un programme fantôme dans le guide.
+        // L'heure 24 reste acceptée : quelques fournisseurs écrivent minuit ainsi.
+        if (mois !in 1..12 || jour !in 1..31 || heure > 24 || minute > 59 || seconde > 60) return 0L
+        val zone = g[7]
         return try {
-            fmt.parse(if (t.length == 14) "$t +0000" else t)?.time ?: 0L
+            val cal = java.util.GregorianCalendar(
+                if (zone.isEmpty()) java.util.TimeZone.getDefault()
+                else java.util.TimeZone.getTimeZone(if (zone.equals("Z", true)) "GMT" else "GMT$zone")
+            )
+            cal.clear()
+            cal.set(annee, mois - 1, jour, heure, minute, seconde)
+            cal.timeInMillis
         } catch (e: Exception) {
             0L
         }
@@ -309,7 +338,9 @@ object Epg {
                 }
                 XmlPullParser.TEXT -> if (ch != null) {
                     if (tag == "title" && title.isEmpty()) title = p.text.trim()
-                    else if (tag == "desc" && desc.isEmpty()) desc = p.text.trim()
+                    // 300 caractères suffisent largement à l'affichage : un gros XMLTV garde
+                    // une description pour chaque programme de chaque chaîne, soit des dizaines de Mo
+                    else if (tag == "desc" && desc.isEmpty()) desc = p.text.trim().take(300)
                 }
                 XmlPullParser.END_TAG -> {
                     if (p.name == "programme") {
