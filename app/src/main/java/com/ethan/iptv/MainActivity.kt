@@ -469,7 +469,7 @@ class MainActivity : AppCompatActivity() {
         setupDetail()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = back()
+            override fun handleOnBackPressed() = askLeave()
         })
         clockTick.run()
         ui.postDelayed(progressTick, 2_000)
@@ -837,6 +837,24 @@ class MainActivity : AppCompatActivity() {
         "grid" -> gridView.getChildAt(0)
         "epg" -> epgRows.getChildAt(0)?.findViewById<android.view.ViewGroup>(R.id.r_progs)?.getChildAt(0)
         else -> null
+    }
+
+    /**
+     * Retour pendant un film ou un épisode : on demande avant de sortir, et on dit clairement
+     * que la place est gardée. Une sortie par mégarde en plein film est vite arrivée.
+     */
+    private fun askLeave() {
+        val c = current
+        if (screen != "player" || sideOpen() || c == null || c.kind == LIVE || player.currentPosition < 60_000) {
+            back(); return
+        }
+        saveProgress()
+        AlertDialog.Builder(this)
+            .setTitle("Quitter la lecture ?")
+            .setMessage("Tu es à ${fmtTime(player.currentPosition)}. Soléa garde ta place et te la reproposera sur l'accueil.")
+            .setPositiveButton("Reprendre plus tard") { _, _ -> back() }
+            .setNegativeButton("Continuer à regarder", null)
+            .show()
     }
 
     private fun back() {
@@ -1715,6 +1733,25 @@ class MainActivity : AppCompatActivity() {
         trace("skipIntro ${c.group} -> $cible")
     }
 
+    // ---- Zapping par numéro : taper 6 et arriver sur la 6 ----
+    private var zapNum = ""
+    private val zapGo = Runnable {
+        val n = zapNum.toIntOrNull()
+        zapNum = ""
+        val c = if (n == null) null else live.firstOrNull { it.num == n }
+        if (c == null) showStatus("Aucune chaîne à ce numéro", 2_500)
+        else { play(c); goFull() }
+    }
+
+    /** Chiffre tapé pendant le direct : on attend une seconde et demie au cas où il y en ait un autre. */
+    private fun zapDigit(d: Int) {
+        if (zapNum.length >= 4) zapNum = ""
+        zapNum += d
+        showStatus("Chaîne $zapNum…", 0)
+        ui.removeCallbacks(zapGo)
+        ui.postDelayed(zapGo, 1_500)
+    }
+
     /** L'épisode qui suit celui en cours : le suivant de la saison, sinon le premier de la saison d'après. */
     private fun followingEpisode(c: Item): Item? {
         val s = epSeries ?: return null
@@ -2171,6 +2208,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 KeyEvent.KEYCODE_INFO -> { showOsd(); return true }
             }
+            if (!vod && k >= KeyEvent.KEYCODE_0 && k <= KeyEvent.KEYCODE_9) {
+                zapDigit(k - KeyEvent.KEYCODE_0); return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -2243,16 +2283,43 @@ class MainActivity : AppCompatActivity() {
             setText(query)
             setSelectAllOnFocus(true)
         }
-        AlertDialog.Builder(this)
+        input.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        input.inputType = android.text.InputType.TYPE_CLASS_TEXT
+        val lancer = {
+            query = input.text.toString().trim()
+            if (query.isNotEmpty()) runSearch()
+        }
+        val dlg = AlertDialog.Builder(this)
             .setTitle("Rechercher")
             .setView(input)
-            .setPositiveButton("Rechercher") { _, _ ->
-                query = input.text.toString().trim()
-                if (query.isNotEmpty()) runSearch()
-            }
+            .setPositiveButton("Rechercher") { _, _ -> lancer() }
             .setNeutralButton("🎤 Parler") { _, _ -> voiceSearch() }
             .setNegativeButton("Annuler", null)
-            .show()
+            .create()
+        // Entrée ou OK de la télécommande lance la recherche : une fois le clavier affiché,
+        // le bouton était inatteignable à la flèche, on ne pouvait plus valider.
+        input.setOnEditorActionListener { _, action, ev ->
+            val valide = action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH ||
+                action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE ||
+                action == android.view.inputmethod.EditorInfo.IME_ACTION_GO ||
+                (ev != null && ev.action == KeyEvent.ACTION_DOWN &&
+                    (ev.keyCode == KeyEvent.KEYCODE_ENTER || ev.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER))
+            if (valide) { lancer(); dlg.dismiss() }
+            valide
+        }
+        input.setOnKeyListener { _, code, ev ->
+            val valide = ev.action == KeyEvent.ACTION_DOWN &&
+                (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+                    code == KeyEvent.KEYCODE_DPAD_CENTER)
+            if (valide) { lancer(); dlg.dismiss() }
+            valide
+        }
+        dlg.setOnShowListener {
+            input.requestFocus()
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+        dlg.show()
     }
 
     private fun runSearch() {
