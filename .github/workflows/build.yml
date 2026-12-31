@@ -2,7 +2,8 @@ name: Build APK
 
 on:
   push:
-    branches: [main, master]
+    # main publie la mise a jour ; verif compile seulement, sans rien publier
+    branches: [main, master, verif]
   workflow_dispatch:
 
 permissions:
@@ -43,6 +44,8 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk Solea.apk
 
       - name: Publier l'APK (lien fixe pour Downloader)
+        # rien n'est publie depuis la branche de verification
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
