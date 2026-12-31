@@ -1944,7 +1944,16 @@ class MainActivity : AppCompatActivity() {
         var cible = if (connu > 0 && pos < connu) connu else pos + if (connu > 0) 30_000 else 90_000
         // jamais propulsé à la fin : un saut trop long déclencherait l'épisode suivant
         if (dur > 0) cible = cible.coerceAtMost(dur - 60_000)
-        if (cible <= pos) { introPrompt = false; showStatus("Rien à passer ici", 2_000); return }
+        if (cible <= pos) {
+            // Contenu trop court pour qu'un saut ait un sens. Sortir en silence laissait le bandeau
+            // « appuie sur OK » revenir toutes les dix secondes sur un appui qui ne faisait rien :
+            // on rend la touche à la pause et on ne repropose plus de la lecture.
+            ui.removeCallbacks(introTimeout)
+            introPrompt = false
+            introDone = true
+            showStatus("Pas de générique à passer ici — OK remet en pause", 4_000)
+            return
+        }
         ui.removeCallbacks(introTimeout)
         player.seekTo(cible)
         // on ne retient que ce qui ressemble vraiment à un générique de début
@@ -1988,6 +1997,9 @@ class MainActivity : AppCompatActivity() {
 
     /** L'épisode qui suit celui en cours : le suivant de la saison, sinon le premier de la saison d'après. */
     private fun followingEpisode(c: Item): Item? {
+        // seconde porte, verrouillée elle aussi : seul un épisode a un épisode suivant. Le nom
+        // d'une chaîne ou d'un film peut contenir « S1 E2 » sans que cela veuille dire quoi que ce soit.
+        if (c.kind != MOVIE || !c.id.startsWith("ep")) return null
         val s = epSeries ?: return null
         val m = Regex("S(\\d+) E(\\d+)").find(c.name) ?: return null
         val season = m.groupValues[1].toInt()
@@ -2189,13 +2201,22 @@ class MainActivity : AppCompatActivity() {
                             ?: return@thread
                         val (_, eps) = x.seriesInfo(s.id)
                         runOnUiThread {
-                            if (current?.group == item.group) { epSeries = s; epAll = eps; trace("epAll chargé") }
+                            // on ne rebranche l'enchaînement que si un épisode de cette série est
+                            // toujours à l'écran : entre-temps l'utilisateur a pu partir sur une chaîne
+                            val c = current
+                            if (c != null && c.kind == MOVIE && c.id.startsWith("ep") && c.group == item.group) {
+                                epSeries = s; epAll = eps; trace("epAll chargé")
+                            }
                         }
                     } catch (e: Exception) { trace("epAll ko") }
                 }
             }
         }
-        else if (item.kind != LIVE) { epSeries = null; epAll = emptyMap() }
+        // Toute autre lecture, chaîne en direct comprise, referme l'enchaînement : une série
+        // laissée chargée pendant un direct suffisait à ce que « suivant » saute vers un épisode
+        // dès qu'un nom de chaîne contenait « S1 E2 ». Au retour sur la série, les saisons sont
+        // rechargées en fond : un appel réseau de plus vaut mieux qu'un épisode lancé pendant un match.
+        else { epSeries = null; epAll = emptyMap() }
         nextEp = null
         introPrompt = false
         introDone = false
