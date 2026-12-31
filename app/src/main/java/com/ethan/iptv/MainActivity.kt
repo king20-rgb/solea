@@ -571,8 +571,10 @@ class MainActivity : AppCompatActivity() {
             encre,
             if (fond == "box") 0xCC000000.toInt() else android.graphics.Color.TRANSPARENT,
             android.graphics.Color.TRANSPARENT,
-            if (fond == "box") androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE
-            else androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            // « Aucun » rendait exactement le même résultat que « Contour » : le choix ne servait
+            // à rien. Seul « Contour » dessine maintenant un contour.
+            if (fond == "shadow") androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            else androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE,
             android.graphics.Color.BLACK, null
         )
         listOf(fullView.subtitleView, previewView.subtitleView).forEach {
@@ -1278,7 +1280,10 @@ class MainActivity : AppCompatActivity() {
                 })
                 setOnFocusChangeListener { _, f -> titre.setTextColor(if (f) col(R.color.onsun) else col(R.color.ink)) }
                 // sans goFull(), la lecture démarrait en restant sur l'aperçu caché : du son et un écran noir
-                setOnClickListener { play(item); goFull() }
+                // playGuarded et non play : un film d'une catégorie verrouillée restait dans
+                // « Reprendre » et repartait sans demander le code, alors que partout ailleurs
+                // (zapping, guide, listes, bandeau d'accueil) il est bien protégé
+                setOnClickListener { playGuarded(item) }
             }
             resume.addView(tile, android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(12f).toInt()
@@ -3007,8 +3012,10 @@ class MainActivity : AppCompatActivity() {
         openGrid("Contrôle parental", "Les catégories verrouillées demandent ton code avant de s'ouvrir. Appuie sur une catégorie pour la verrouiller ou la déverrouiller.") {
             val names = catList.values.flatten().map { it.name }.distinct().filter { countryOk(it) || it in locked }
             listOf(Row(R.drawable.ic_lock, "Changer le code", "Choisir un nouveau code à 4 chiffres") {
-                prefs.edit().remove("pin").apply()
-                requirePin { toast("Nouveau code enregistré") }
+                // le code n'est plus effacé d'avance : annuler ici laissait l'app sans aucun code,
+                // donc sans contrôle parental du tout, et les catégories verrouillées s'ouvraient
+                // au premier code venu. Le nouveau code n'est écrit qu'une fois tapé en entier.
+                requirePin(nouveau = true) { toast("Nouveau code enregistré") }
             }) + names.map { n ->
                 Row(if (n in locked) R.drawable.ic_lock else R.drawable.ic_live, n, if (n in locked) "Verrouillée" else "Accessible", n in locked) {
                     if (!locked.remove(n)) locked += n
@@ -3312,10 +3319,11 @@ class MainActivity : AppCompatActivity() {
         requirePin { unlocked = true; play(item, start); goFull() }
     }
 
-    private fun requirePin(onOk: () -> Unit) {
+    private fun requirePin(nouveau: Boolean = false, onOk: () -> Unit) {
         trace("pinDialog")
         val pin = prefs.getString("pin", "") ?: ""
-        val creating = pin.isEmpty()
+        // `nouveau` : on change un code existant. Tant qu'il n'est pas remplacé, l'ancien reste valable.
+        val creating = nouveau || pin.isEmpty()
         val v = layoutInflater.inflate(R.layout.dialog_pin, null)
         val msg = v.findViewById<TextView>(R.id.pin_msg)
         val dots = v.findViewById<TextView>(R.id.pin_dots)
