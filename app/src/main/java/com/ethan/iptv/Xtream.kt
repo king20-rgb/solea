@@ -207,6 +207,19 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
         return out
     }
 
+    /**
+     * Toutes les chaînes du compte, toutes catégories confondues.
+     * En Xtream rien n'est chargé tant qu'on n'ouvre pas une catégorie : sans cette liste,
+     * le zapping par numéro, les rappels du guide et la bascule de qualité n'ont rien à chercher.
+     */
+    fun allLive(max: Int = 6000): List<Item> {
+        val out = ArrayList<Item>()
+        Net.readArray("$api&action=get_live_streams", FIELDS) { m ->
+            if (out.size < max) toItem(LIVE, m)?.let { out += it }
+        }
+        return out
+    }
+
     /** Recherche dans tout le catalogue, lu en flux sans le garder en mémoire. */
     fun search(kind: Int, query: String, max: Int = 150): List<Item> {
         val out = ArrayList<Item>()

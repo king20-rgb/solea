@@ -94,6 +94,12 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- données ----------
     private var live: List<Item> = emptyList()
+
+    /** En Xtream, `live` reste vide : voici la liste complète, chargée en fond après la connexion. */
+    private var liveAll: List<Item> = emptyList()
+
+    /** Les chaînes utilisables pour chercher par numéro, par identifiant ou par nom. */
+    private fun channels(): List<Item> = if (live.isNotEmpty()) live else liveAll
     private var movies: List<Item> = emptyList()
     private var series: List<Item> = emptyList()
     private var catList: Map<Int, List<Cat>> = emptyMap()
@@ -305,7 +311,7 @@ class MainActivity : AppCompatActivity() {
         if (!heavy.containsMatchIn(c.name)) return null
         val base = c.name.replace(heavy, " ").replace(Regex("\\s+"), " ").trim()
         // la meilleure des versions restantes : « TF1 HD » plutôt que « TF1 » tout court
-        return live.filter {
+        return channels().filter {
             it.id != c.id && it.group == c.group && !heavy.containsMatchIn(it.name) && it.name.startsWith(base, ignoreCase = true)
         }.maxByOrNull { liveRank(it.name) }
     }
@@ -589,7 +595,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun fireReminder(favKey: String, titre: String) {
-        val c = live.firstOrNull { it.favKey == favKey } ?: return
+        val c = channels().firstOrNull { it.favKey == favKey } ?: return
         trace("reminder ${c.name} $titre")
         val auto = prefs.getBoolean("reminderAuto", true)
         if (!auto) { toast("« $titre » commence sur ${c.name}"); return }
@@ -1075,6 +1081,11 @@ class MainActivity : AppCompatActivity() {
                     // M3U : guide XMLTV complet. Xtream : guide court chaîne par chaîne (le XMLTV peut peser des centaines de Mo).
                     val epgUrl = p.epg.ifEmpty { pl?.epgUrl ?: "" }
                     if (epgUrl.isNotEmpty() && live.isNotEmpty()) loadEpg(epgUrl)
+                    // chargée en fond : le zapping par numéro et les rappels en ont besoin
+                    if (lg != null) thread {
+                        val all = try { x.allLive() } catch (e: Exception) { emptyList() }
+                        runOnUiThread { liveAll = all; trace("liveAll=${all.size}") }
+                    }
                 }
             } catch (e: Exception) {
                 runOnUiThread { loginFailed(p, e.message ?: "erreur inconnue") }
@@ -1382,7 +1393,8 @@ class MainActivity : AppCompatActivity() {
     private fun inProgress(): List<Item> = recentItems
         .filter {
             it.kind == MOVIE && !it.id.startsWith("replay") &&
-                !isDone(it.url) && progressOf(it.url) >= 0.02f
+                // au moins trente secondes vues : marche aussi quand le serveur ne donne pas la durée
+                !isDone(it.url) && getPos(it.url) > 30_000
         }
         .distinctBy { if (it.id.startsWith("ep")) it.group else it.favKey }
 
@@ -1738,8 +1750,15 @@ class MainActivity : AppCompatActivity() {
     private val zapGo = Runnable {
         val n = zapNum.toIntOrNull()
         zapNum = ""
-        val c = if (n == null) null else live.firstOrNull { it.num == n }
-        if (c == null) showStatus("Aucune chaîne à ce numéro", 2_500)
+        val dispo = channels()
+        val c = when {
+            n == null -> null
+            dispo.isEmpty() -> null
+            else -> dispo.firstOrNull { it.num == n } ?: dispo.getOrNull(n - 1)
+        }
+        if (c == null) showStatus(
+            if (dispo.isEmpty()) "Liste des chaînes pas encore chargée, réessaie dans un instant"
+            else "Aucune chaîne au numéro $n", 2_500)
         else { play(c); goFull() }
     }
 
@@ -1874,12 +1893,20 @@ class MainActivity : AppCompatActivity() {
     private fun saveProgress() {
         val c = current ?: return
         if (c.kind == LIVE) return
-        val d = player.duration
-        if (d <= 0 || d == C.TIME_UNSET) return
         val p = player.currentPosition
-        // arrêté pendant le générique : c'est vu, inutile de le reproposer
-        if (p > d * 0.92) { markDone(c.url); return }
-        prefs.edit().putLong("pos:${pkey(c.url)}", p).putLong("dur:${pkey(c.url)}", d).apply()
+        if (p < 10_000) return
+        val d = player.duration
+        val k = pkey(c.url)
+        val e = prefs.edit()
+        // Certains serveurs ne donnent aucune durée (flux .ts notamment) : on enregistrait alors
+        // zéro, donc plus de barre jaune et plus rien dans « à reprendre ». On garde la position
+        // dans tous les cas, et la durée seulement quand on la connaît.
+        if (d > 0 && d != C.TIME_UNSET) {
+            if (p > d * 0.92) { markDone(c.url); return }
+            e.putLong("dur:$k", d)
+        }
+        e.putLong("pos:$k", p).apply()
+        trace("saveProgress $k $p/$d")
     }
 
     private fun play(item0: Item, start: Long = -1L) {
