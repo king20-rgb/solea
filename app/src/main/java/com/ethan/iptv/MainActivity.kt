@@ -246,7 +246,11 @@ class MainActivity : AppCompatActivity() {
         rememberHeavyKO(from.name)
         trace("autoQuality -> ${alt.name}")
         showStatus("Cet appareil ne suit pas en 4K : passage en ${alt.name}.", 6_000)
-        play(alt)
+        // on reprend là où on en était : une saccade à 1 h 20 ne doit pas renvoyer au générique.
+        // L'autre version a une autre adresse, donc une autre clé : la position ne suit pas toute seule.
+        val pos = if (from.kind == LIVE) -1L else player.currentPosition.coerceAtLeast(0)
+        play(alt, pos)
+        downgraded = true   // après play(), qui remet le drapeau à zéro : une seule bascule par contenu
     }
 
     /** Nom d'un film sans ses mentions de qualité, pour retrouver les autres versions du même film. */
@@ -347,7 +351,8 @@ class MainActivity : AppCompatActivity() {
     private fun switchToLighter(alt: Item) {
         trace("decodeFallback ${alt.name}")
         showStatus("Autre version…", 0)
-        play(alt)
+        val pos = if (current?.kind == LIVE) -1L else player.currentPosition.coerceAtLeast(0)
+        play(alt, pos)
         decodeFallbacks = 1
     }
 
@@ -907,6 +912,11 @@ class MainActivity : AppCompatActivity() {
         // le minuteur de fin et ses bandeaux n'ont rien à faire en dehors du lecteur
         ui.removeCallbacks(endTick)
         ui.removeCallbacks(introTimeout)
+        // ni la surveillance du flux ni un numéro en attente : sinon la lecture repart toute
+        // seule sur l'accueil, et en arrière-plan elle reprend le créneau de l'abonnement
+        ui.removeCallbacks(watchdog)
+        ui.removeCallbacks(zapGo)
+        zapNum = ""
         if (introPrompt || nextEp != null) {
             introPrompt = false; nextEp = null; status.visibility = View.GONE
         }
@@ -1432,37 +1442,40 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Avancement d'une série : celui du dernier épisode commencé et pas terminé. */
-    private fun seriesProgress(s: Item): Float {
-        val e = recentItems.firstOrNull {
-            it.id.startsWith("ep") && it.group == s.name && !isDone(it.url)
-        } ?: return 0f
-        return progressOf(e.url)
+    /**
+     * Le dernier épisode d'une série qu'il reste à reprendre. Un seul lieu de vérité : la vignette,
+     * la barre d'avancement et la fiche doivent toutes désigner le même épisode, sans quoi la
+     * vignette annonce « Reprendre S2 E4 » et la fiche s'ouvre sur la saison 3.
+     */
+    private fun resumeEpisode(serieName: String): Item? = recentItems.firstOrNull {
+        it.id.startsWith("ep") && it.group == serieName && !isDone(it.url)
     }
 
+    private fun seriesProgress(s: Item): Float = resumeEpisode(s.name)?.let { progressOf(it.url) } ?: 0f
+
     /** « S2 E4 » du dernier épisode commencé d'une série, vide s'il n'y en a pas. */
-    private fun seriesResumeLabel(s: Item): String {
-        val e = recentItems.firstOrNull {
-            it.id.startsWith("ep") && it.group == s.name && !isDone(it.url)
-        } ?: return ""
-        return Regex("S\\d+ E\\d+").find(e.name)?.value ?: ""
-    }
+    private fun seriesResumeLabel(s: Item): String =
+        resumeEpisode(s.name)?.let { Regex("S\\d+ E\\d+").find(it.name)?.value } ?: ""
 
     /** Vu jusqu'au bout : on ne le propose plus sur l'accueil. */
     /** Marqué « vu » explicitement. À lire sans passer par la position, que markDone efface. */
     private fun doneFlag(url: String) =
-        prefs.getBoolean("done:${pkey(url)}", false) || prefs.getBoolean("done:$url", false)
+        prefs.getBoolean("done:${pkey(url)}", false) ||
+            prefs.getBoolean("done:${pkeyShort(url)}", false) ||
+            prefs.getBoolean("done:$url", false)
 
     private fun isDone(url: String) = doneFlag(url) || progressOf(url) > DONE_AT
 
-    /** Marque un film ou un épisode comme terminé et oublie sa position. */
     /** Oublie le marquage « vu » : on recommence, le contenu doit pouvoir se reprendre à nouveau. */
     private fun clearDone(url: String) {
-        prefs.edit().remove("done:${pkey(url)}").remove("done:$url").apply()
+        prefs.edit().remove("done:${pkey(url)}").remove("done:${pkeyShort(url)}")
+            .remove("done:$url").apply()
     }
 
+    /** Marque un film ou un épisode comme terminé et oublie sa position. */
     private fun markDone(url: String) {
-        clearDoneOnSave = false   // on vient de décider que c'est fini : plus rien à oublier
-        prefs.edit().putBoolean("done:${pkey(url)}", true).remove("pos:${pkey(url)}").remove("pos:$url").apply()
+        prefs.edit().putBoolean("done:${pkey(url)}", true)
+            .remove("pos:${pkey(url)}").remove("pos:${pkeyShort(url)}").remove("pos:$url").apply()
     }
 
     /**
@@ -1685,7 +1698,9 @@ class MainActivity : AppCompatActivity() {
                 val ep = nextEpisode() ?: return@setOnClickListener toast("Épisodes en cours de chargement…")
                 play(epItem(d, ep)); goFull()
             } else {
-                play(d); goFull()
+                // rien à reprendre (film déjà vu, ou jamais commencé) : c'est une lecture depuis
+                // le début assumée, et le marquage « vu » peut alors être oublié
+                play(d, if (resumePos(d.url) > 0) -1L else 0L); goFull()
             }
         }
         r.findViewById<View>(R.id.d_restart).setOnClickListener {
@@ -1735,7 +1750,7 @@ class MainActivity : AppCompatActivity() {
                     seasons = s
                     trace("seasons n=${s.size}")
                     // reprendre dans la saison du dernier épisode regardé, pas forcément la première
-                    val vu = recentItems.firstOrNull { it.id.startsWith("ep") && it.group == item.name }
+                    val vu = resumeEpisode(item.name)
                     curSeason = vu?.let { Regex("S(\\d+) E").find(it.name)?.groupValues?.get(1)?.toIntOrNull() }
                         ?.takeIf { n -> s.containsKey(n) } ?: s.keys.firstOrNull() ?: 0
                     r.findViewById<TextView>(R.id.d_plot).text = info?.optString("plot") ?: ""
@@ -1812,11 +1827,16 @@ class MainActivity : AppCompatActivity() {
         return if (ms in 60_000..43_200_000) ms else 0L
     }
 
-    private fun epItem(s: Item, e: Episode): Item {
-        // le serveur annonce souvent la durée : on la garde, sinon la barre d'avancement ment
-        if (getDur(e.url) <= 0) durMs(e.duration).takeIf { it > 0 }?.let {
-            prefs.edit().putLong("dur:${pkey(e.url)}", it).apply()
+    /** Mémorise la durée annoncée par le serveur, sinon la barre d'avancement ment. */
+    private fun rememberDur(url: String, annonce: String) {
+        if (getDur(url) <= 0) durMs(annonce).takeIf { it > 0 }?.let {
+            prefs.edit().putLong("dur:${pkey(url)}", it).apply()
         }
+    }
+
+    private fun epItem(s: Item, e: Episode): Item {
+        // effet de bord assumé et nommé : un Item d'épisode n'existe que pour être lu
+        rememberDur(e.url, e.duration)
         return Item(
             MOVIE, "ep${e.id}", "${s.name} · S${e.season} E${e.num}", e.image.ifEmpty { s.logo }, s.name, e.url
         )
@@ -1832,9 +1852,6 @@ class MainActivity : AppCompatActivity() {
     private var introDone = false     // déjà passé sur cet épisode
 
     private fun introKey(c: Item) = "intro:${c.group}"
-
-    /** Relecture depuis le début : on n'oublie le « vu » qu'une fois la lecture vraiment repartie. */
-    private var clearDoneOnSave = false
 
     /**
      * Fin de la fenêtre « Passer l'intro » : OK redevient pause, et on ne repropose plus.
@@ -2009,17 +2026,36 @@ class MainActivity : AppCompatActivity() {
      * extension .ts ou .m3u8 selon le réglage, port du serveur, bascule automatique de qualité.
      * On ne retient donc que le type et l'identifiant, pour ne jamais repartir de zéro.
      */
+    /**
+     * Clé de progression, stable quand l'adresse change (port, .ts vers .m3u8, bascule de qualité).
+     * L'hôte en fait partie : deux fournisseurs numérotent tous les deux à partir de 1, et sans lui
+     * le film 12345 de l'un héritait de la position et du marquage « vu » du 12345 de l'autre.
+     */
     private fun pkey(url: String): String {
+        val court = pkeyShort(url)
+        if (court == url) return url
+        val hote = Regex("^[a-z]+://([^/:]+)").find(url)?.groupValues?.get(1) ?: ""
+        return if (hote.isEmpty()) court else "$hote|$court"
+    }
+
+    /** L'ancienne clé, sans l'hôte. Encore lue pour ne perdre aucune position déjà enregistrée. */
+    private fun pkeyShort(url: String): String {
         val m = Regex("/(live|movie|series)/[^/]+/[^/]+/([^/?#]+)").find(url) ?: return url
         return m.groupValues[1] + "/" + m.groupValues[2].substringBeforeLast('.')
     }
 
     /** Position retenue, en reprenant l'ancienne clé si la nouvelle est vide. */
+    // Trois formes successives de la clé sont lues : l'actuelle, puis les deux précédentes.
+    // Une mise à jour ne doit jamais faire perdre une progression déjà enregistrée.
     private fun getPos(url: String) =
-        prefs.getLong("pos:${pkey(url)}", 0).takeIf { it > 0 } ?: prefs.getLong("pos:$url", 0)
+        prefs.getLong("pos:${pkey(url)}", 0).takeIf { it > 0 }
+            ?: prefs.getLong("pos:${pkeyShort(url)}", 0).takeIf { it > 0 }
+            ?: prefs.getLong("pos:$url", 0)
 
     private fun getDur(url: String) =
-        prefs.getLong("dur:${pkey(url)}", 0).takeIf { it > 0 } ?: prefs.getLong("dur:$url", 0)
+        prefs.getLong("dur:${pkey(url)}", 0).takeIf { it > 0 }
+            ?: prefs.getLong("dur:${pkeyShort(url)}", 0).takeIf { it > 0 }
+            ?: prefs.getLong("dur:$url", 0)
 
     private fun resumePos(url: String): Long {
         if (doneFlag(url)) return 0
@@ -2042,14 +2078,10 @@ class MainActivity : AppCompatActivity() {
     private fun saveProgress() {
         val c = current ?: return
         if (c.kind == LIVE) return
+        // déjà vu : ne jamais réécrire une position de fin, sinon la reprise repartirait du générique
+        if (doneFlag(c.url)) return
         val p = player.currentPosition
         if (p < 10_000) return
-        // déjà vu : ne jamais réécrire une position de fin, sinon la reprise repartirait du générique.
-        // Sauf si dix secondes ont vraiment été relues depuis le début : là c'est une relecture.
-        if (doneFlag(c.url)) {
-            if (!clearDoneOnSave) return
-            clearDone(c.url); clearDoneOnSave = false
-        }
         val d = player.duration
         val k = pkey(c.url)
         val e = prefs.edit()
@@ -2133,13 +2165,12 @@ class MainActivity : AppCompatActivity() {
         if (item.kind == LIVE) {
             player.setMediaItem(mi.build())
         } else {
-            val resumeOn = prefs.getBoolean("resume", true)
-            val pos = if (start >= 0) start else if (resumeOn) resumePos(item.url) else 0L
-            // Relecture assumée : « Depuis le début », ou reprise active qui n'a rien trouvé. Surtout
-            // pas quand la reprise est simplement coupée dans les réglages : la position vaut alors 0
-            // pour tout le monde, et effacer ici reviendrait à oublier tout ce qui a été vu. On attend
-            // aussi dix secondes de lecture réelle : une ouverture par mégarde ne doit rien effacer.
-            clearDoneOnSave = pos <= 0L && (start == 0L || resumeOn)
+            val pos = if (start >= 0) start else if (prefs.getBoolean("resume", true)) resumePos(item.url) else 0L
+            // Relecture voulue, et elle seule : un départ à zéro explicitement demandé. Un simple
+            // coup d'œil à un épisode déjà vu ne doit pas faire reculer l'épisode à reprendre, et
+            // avec la reprise coupée dans les réglages la position vaut 0 pour tout le monde —
+            // effacer là reviendrait à ne plus jamais rien retenir comme vu.
+            if (start == 0L) clearDone(item.url)
             player.setMediaItem(mi.build(), pos)
             if (pos > 0) showStatus("Reprise à ${fmtTime(pos)}")
         }
@@ -2414,8 +2445,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 KeyEvent.KEYCODE_MEDIA_NEXT -> { if (!playNextEpisode()) showOsd(); return true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                    if (nextEp != null) { playNextEpisode(); return true }
-                    if (introPrompt) { skipIntro(); return true }
+                    // la touche n'est détournée que si la proposition est réellement à l'écran :
+                    // un autre message (« Chargement… ») pouvait la masquer sans l'annuler, et OK
+                    // faisait alors tout autre chose que ce que l'utilisateur venait de lire
+                    val propose = status.visibility == View.VISIBLE
+                    if (propose && nextEp != null) { playNextEpisode(); return true }
+                    if (propose && introPrompt) { skipIntro(); return true }
                     if (vod) { if (player.isPlaying) player.pause() else player.play() }
                     showOsd(); return true
                 }
@@ -2445,6 +2480,9 @@ class MainActivity : AppCompatActivity() {
         // plus de lecture : rien à surveiller en arrière-plan, inutile de réveiller la box toutes les dix secondes
         ui.removeCallbacks(endTick)
         ui.removeCallbacks(introTimeout)
+        ui.removeCallbacks(watchdog)
+        ui.removeCallbacks(zapGo)
+        zapNum = ""
         // un simple pause laisserait la connexion ouverte : sur un abonnement à un seul écran,
         // le créneau resterait occupé après la sortie de l'app, et plus rien ne se lancerait ailleurs
         player.stop()
@@ -2453,6 +2491,11 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
+        // effets audio natifs : adossés à la session du player, à rendre avant lui. Sans cela ils
+        // s'accumulent à chaque recréation de l'activité et le renfort de volume finit par lâcher.
+        try { loud?.release() } catch (e: Exception) { trace("loudness release ko ${e.message}") }
+        try { comp?.release() } catch (e: Exception) { trace("voice release ko ${e.message}") }
+        loud = null; comp = null
         player.release()
     }
 
