@@ -592,6 +592,16 @@ class MainActivity : AppCompatActivity() {
         applySubStyle()
     }
 
+    private fun subSizeLabel() = when (prefs.getString("subSize", "n")) {
+        "s" -> "Petite"; "l" -> "Grande"; "xl" -> "Très grande"; else -> "Normale"
+    }
+
+    private fun subColorLabel() = if (prefs.getString("subColor", "w") == "y") "Jaune" else "Blanc"
+
+    private fun subBgLabel() = when (prefs.getString("subBg", "shadow")) {
+        "box" -> "Bandeau noir"; "none" -> "Aucun"; else -> "Contour"
+    }
+
     // ---- Rappels du guide : être prévenu quand une émission repérée commence ----
     private fun reminderKey(c: Item, p: Prog) = "${c.favKey}|${p.start}|${p.title}"
     private fun reminders(): MutableSet<String> =
@@ -1494,11 +1504,14 @@ class MainActivity : AppCompatActivity() {
                 prefs.edit().putStringSet("countries", chosen).putBoolean("countriesAsked", true).apply()
                 trace("countries=${chosen.sorted()}")
                 toast(if (chosen.isEmpty()) "Tous les pays sont affichés" else "Pays affichés : ${chosen.sorted().joinToString(", ")}")
-                if (screen == "home") refreshHome()
+                // on arrive toujours depuis les Réglages : sans refreshGrid la ligne « Pays
+                // affichés » continuait d'annoncer « Tous » juste après l'enregistrement
+                if (screen == "home") refreshHome() else if (screen == "grid") refreshGrid()
             }
             .setNeutralButton("Tout afficher") { _, _ ->
                 prefs.edit().putStringSet("countries", emptySet()).putBoolean("countriesAsked", true).apply()
                 toast("Tous les pays sont affichés")
+                if (screen == "home") refreshHome() else if (screen == "grid") refreshGrid()
             }
             .show()
     }
@@ -2958,6 +2971,8 @@ class MainActivity : AppCompatActivity() {
                     setAspect(when (prefs.getString("aspect", "fit")) { "fit" -> "zoom"; "zoom" -> "fill"; else -> "fit" })
                     refreshGrid()
                 },
+                Row(R.drawable.ic_guide, "Sous-titres",
+                    "${subSizeLabel()} · ${subColorLabel()} · ${subBgLabel()}") { subtitlesScreen() },
                 Row(R.drawable.ic_play, "Qualité automatique",
                     if (autoQ) "Passe en HD si la 4K ne suit pas" else "Toujours la qualité demandée", autoQ) {
                     prefs.edit().putBoolean("autoQuality", !autoQ).apply(); refreshGrid()
@@ -2978,7 +2993,13 @@ class MainActivity : AppCompatActivity() {
                 },
                 Row(R.drawable.ic_globe, "Signature de l'application",
                     if (uaS) "Soléa" else "VLC (par défaut)", uaS) {
-                    prefs.edit().putBoolean("uaSolea", !uaS).apply(); uaSwapped = false; refreshGrid()
+                    prefs.edit().putBoolean("uaSolea", !uaS).apply()
+                    uaSwapped = false
+                    // sans cette ligne la bascule ne changeait rien du tout : le lecteur gardait
+                    // la signature choisie au démarrage, et on restait en 403 sans comprendre
+                    httpFactory.setUserAgent(streamUa())
+                    toast("Signature : " + (if (!uaS) "Soléa" else "VLC") + " — elle s'applique à la prochaine lecture")
+                    refreshGrid()
                 },
                 Row(R.drawable.ic_guide, "Lien du guide TV (XMLTV)", profiles[active].epg.ifEmpty { "Automatique" }) {
                     askText("Lien du guide TV (XMLTV, .xml ou .xml.gz)", profiles[active].epg, "Automatique" to "") {
@@ -3006,6 +3027,35 @@ class MainActivity : AppCompatActivity() {
         packageManager.getPackageInfo(packageName, 0).versionName ?: ""
     } catch (e: Exception) {
         ""
+    }
+
+    /**
+     * Apparence des sous-titres. Elle n'était réglable que depuis le menu ☰ d'un flux qui propose
+     * des pistes : impossible à préparer tranquillement, et introuvable pour qui ne tombe jamais
+     * sur un tel flux. Le choix de la piste, lui, dépend du flux et reste dans le menu ☰.
+     */
+    private fun subtitlesScreen() = openGrid(
+        "Sous-titres",
+        "L'apparence s'applique à tous les flux. Le choix de la piste, lui, reste dans le menu ☰ pendant la lecture.", 3
+    ) {
+        listOf(
+            Row(R.drawable.ic_info, "Taille", subSizeLabel()) {
+                setSub("subSize", when (prefs.getString("subSize", "n")) {
+                    "s" -> "n"; "n" -> "l"; "l" -> "xl"; else -> "s"
+                })
+                refreshGrid()
+            },
+            Row(R.drawable.ic_info, "Couleur", subColorLabel()) {
+                setSub("subColor", if (prefs.getString("subColor", "w") == "y") "w" else "y")
+                refreshGrid()
+            },
+            Row(R.drawable.ic_info, "Fond", subBgLabel()) {
+                setSub("subBg", when (prefs.getString("subBg", "shadow")) {
+                    "shadow" -> "box"; "box" -> "none"; else -> "shadow"
+                })
+                refreshGrid()
+            }
+        )
     }
 
     private fun playlistsScreen() {
