@@ -63,6 +63,8 @@ object Rubrics {
     private val STATE = Regex("^\\s*(LIVE|NEXT|UPCOMING|SOON|END|ENDED|REPLAY)\\s*\\|")
     private val FRPREFIX = Regex("^\\s*FR\\s*\\|")
     private val QSUFFIX = Regex("(\\s+(UHD|FHD|HD|4K|8K|SD|HEVC|RAW|VIP|H265))+\\s*$", RegexOption.IGNORE_CASE)
+    /** La même mention de qualité, où qu'elle soit dans le nom (« M6 HD France »). */
+    private val QANY = Regex("\\s*\\b(UHD|FHD|HD|4K|8K|SD|HEVC|RAW|VIP|H265)\\b\\s*", RegexOption.IGNORE_CASE)
 
     fun norm(s0: String): String {
         var s = s0
@@ -171,12 +173,24 @@ object Rubrics {
                 val sids = withGuide.map { it.id }.distinct().take(8).joinToString(",")
                 // une entree par qualite proposee (M6, M6 HD, M6 UHD, M6 4K) : on choisit la version qu'on veut,
                 // la meilleure en premier. Toutes partagent le meme guide des programmes.
-                val base = QSUFFIX.replace(best.item.name, "").ifBlank { best.item.name }.trim()
+                var base = QSUFFIX.replace(best.item.name, "").ifBlank { best.item.name }.trim()
+                // QSUFFIX n'enleve la mention de qualite qu'en fin de nom, alors que qlabel la
+                // cherche partout : « M6 HD France » produisait l'entree « M6 HD France HD ».
+                // On retire donc aussi celle du milieu avant de recoller le libelle.
+                if (qlabel(norm(base)).isNotEmpty())
+                    base = SPACES.replace(QANY.replace(base, " "), " ").trim().ifBlank { best.item.name }
+                val labBase = qlabel(norm(base))
                 val seen = HashSet<String>()
+                val rangs = HashSet<Int>()
                 for (c in sorted) {
-                    val lab = qlabel(norm(c.item.name))
-                    val nm = if (lab.isEmpty()) base else "$base $lab"
-                    if (!seen.add(nm)) continue      // deux flux de meme qualite : on n'en garde qu'un
+                    val n = norm(c.item.name)
+                    // deux flux de meme qualite : on n'en garde qu'un, meme quand ils s'annoncent
+                    // autrement (« M6 4K » et « M6 UHD » sont tous deux de l'UHD). C'est ce que le
+                    // commentaire promettait, alors que seul le libelle etait dedoublonne.
+                    if (!rangs.add(qrank(n))) continue
+                    val lab = qlabel(n)
+                    val nm = if (lab.isEmpty() || lab == labBase) base else "$base $lab"
+                    if (!seen.add(nm)) continue
                     out.getOrPut(rub) { ArrayList() } += c.item.copy(name = nm, group = "FR · $rub",
                         tvgId = c.item.tvgId.ifEmpty { donor?.tvgId ?: "" }, epgSid = sids)
                 }
