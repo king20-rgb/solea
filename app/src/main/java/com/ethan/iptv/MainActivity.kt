@@ -97,6 +97,7 @@ class MainActivity : AppCompatActivity() {
 
     /** En Xtream, `live` reste vide : voici la liste complète, chargée en fond après la connexion. */
     private var liveAll: List<Item> = emptyList()
+    private var liveGen = 0   // un chargement lent ne doit pas écraser un plus récent
 
     /** Les chaînes utilisables pour chercher par numéro, par identifiant ou par nom. */
     private fun channels(): List<Item> = if (live.isNotEmpty()) live else liveAll
@@ -1052,7 +1053,7 @@ class MainActivity : AppCompatActivity() {
                     if (lg != null) {
                         accountInfo = lg.info
                         expiry = lg.expiry
-                        live = emptyList(); movies = emptyList(); series = emptyList()
+                        live = emptyList(); liveAll = emptyList(); movies = emptyList(); series = emptyList()
                         catList = mapOf(LIVE to lg.live, MOVIE to lg.vod, SERIES to lg.series)
                     } else if (pl != null) {
                         accountInfo = ""
@@ -1082,9 +1083,14 @@ class MainActivity : AppCompatActivity() {
                     val epgUrl = p.epg.ifEmpty { pl?.epgUrl ?: "" }
                     if (epgUrl.isNotEmpty() && live.isNotEmpty()) loadEpg(epgUrl)
                     // chargée en fond : le zapping par numéro et les rappels en ont besoin
-                    if (lg != null) thread {
-                        val all = try { x.allLive() } catch (e: Exception) { emptyList() }
-                        runOnUiThread { liveAll = all; trace("liveAll=${all.size}") }
+                    if (lg != null) {
+                        val gen = ++liveGen
+                        thread {
+                            val all = try { x.allLive() } catch (e: Exception) { emptyList() }
+                            runOnUiThread {
+                                if (gen == liveGen) { liveAll = all; trace("liveAll=${all.size}") }
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -1760,9 +1766,10 @@ class MainActivity : AppCompatActivity() {
         zapNum = ""
         val dispo = channels()
         val c = when {
-            n == null -> null
+            n == null || n < 1 -> null
             dispo.isEmpty() -> null
-            else -> dispo.firstOrNull { it.num == n } ?: dispo.getOrNull(n - 1)
+            // la position prime : c'est la numérotation qu'on impose et qu'on affiche
+            else -> dispo.getOrNull(n - 1) ?: dispo.firstOrNull { it.num == n }
         }
         if (c == null) showStatus(
             if (dispo.isEmpty()) "Liste des chaînes pas encore chargée, réessaie dans un instant"
@@ -1900,8 +1907,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun progressOf(url: String): Float {
         if (doneFlag(url)) return 1f      // vu jusqu'au bout : barre pleine, surtout pas barre vide
+        val p = getPos(url)
+        if (p <= 0) return 0f
         val d = getDur(url)
-        return if (d > 0) getPos(url).toFloat() / d else 0f
+        // durée inconnue (flux .ts, très courants) : on montre quand même une barre, sur une base
+        // de deux heures, plafonnée pour que le contenu ne se marque pas « vu » tout seul
+        return if (d > 0) p.toFloat() / d else (p.toFloat() / 7_200_000f).coerceAtMost(0.9f)
     }
 
     private fun saveProgress() {
@@ -2171,13 +2182,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun zap(step: Int) {
         val cur = current
+        // comparaison par favKey : le même flux lu par deux chemins n'est pas forcément le même objet
         val list = when {
             cur != null && shown.contains(cur) -> shown
-            cur != null -> cache.values.firstOrNull { it.contains(cur) }?.filter(::visible) ?: live.filter(::visible)
-            else -> live.filter(::visible)
+            cur != null -> cache.values.firstOrNull { l -> l.any { it.favKey == cur.favKey } }
+                ?.filter(::visible) ?: channels().filter(::visible)
+            else -> channels().filter(::visible)
         }
         if (list.isEmpty()) return
-        val i = list.indexOf(current)
+        val i = list.indexOfFirst { it.favKey == current?.favKey }
         play(list[if (i < 0) 0 else ((i + step) % list.size + list.size) % list.size])
         showOsd()
     }
@@ -2222,6 +2235,19 @@ class MainActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_PAGE_DOWN -> if (screen == "player" && current?.kind == LIVE) { zap(1); return true }
             }
         }
+        // Zapping par numéro : depuis l'accueil, la liste des chaînes ou le direct.
+        // Les claviers et télécommandes n'envoient pas tous le même code pour un chiffre.
+        val chiffre = when (k) {
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> k - KeyEvent.KEYCODE_0
+            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> k - KeyEvent.KEYCODE_NUMPAD_0
+            else -> null
+        }
+        if (chiffre != null && !typing &&
+            (screen == "home" || (screen == "browse" && mode == LIVE) ||
+                (screen == "player" && current?.kind == LIVE && !sideOpen()))
+        ) {
+            zapDigit(chiffre); return true
+        }
         if (k == KeyEvent.KEYCODE_MENU) {
             when (screen) {
                 "player" -> if (sideOpen()) closeSide() else openSide()
@@ -2251,9 +2277,6 @@ class MainActivity : AppCompatActivity() {
                     showOsd(); return true
                 }
                 KeyEvent.KEYCODE_INFO -> { showOsd(); return true }
-            }
-            if (!vod && k >= KeyEvent.KEYCODE_0 && k <= KeyEvent.KEYCODE_9) {
-                zapDigit(k - KeyEvent.KEYCODE_0); return true
             }
         }
         return super.dispatchKeyEvent(event)
@@ -2329,9 +2352,14 @@ class MainActivity : AppCompatActivity() {
         }
         input.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
         input.inputType = android.text.InputType.TYPE_CLASS_TEXT
+        var lance = false
         val lancer = {
-            query = input.text.toString().trim()
-            if (query.isNotEmpty()) runSearch()
+            // deux écouteurs peuvent répondre à la même touche : on ne lance qu'une fois
+            if (!lance) {
+                lance = true
+                query = input.text.toString().trim()
+                if (query.isNotEmpty()) runSearch()
+            }
         }
         val dlg = AlertDialog.Builder(this)
             .setTitle("Rechercher")
@@ -2376,8 +2404,9 @@ class MainActivity : AppCompatActivity() {
         }
         // gros catalogue : chaque liste est lue en même temps, et les résultats s'affichent dès qu'ils arrivent
         val gen = ++loadGen
+        // la recherche n'a pas besoin des catégories : les ignorer ferait manquer films ou séries
+        // quand le serveur a mal répondu une fois à la connexion
         val kinds = listOf(LIVE to "les chaînes", MOVIE to "les films", SERIES to "les séries")
-            .filter { !catList[it.first].isNullOrEmpty() }
         if (kinds.isEmpty()) { showStatus("Aucun résultat pour « $q »."); return }
         val parts = arrayOfNulls<List<Item>>(kinds.size)   // gardé dans l'ordre chaînes, films, séries
         var waiting = kinds.size

@@ -214,11 +214,20 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
      */
     fun allLive(max: Int = 6000): List<Item> {
         val out = ArrayList<Item>()
-        Net.readArray("$api&action=get_live_streams", FIELDS) { m ->
-            if (out.size < max) toItem(LIVE, m)?.let { out += it }
+        try {
+            Net.readArray("$api&action=get_live_streams", FIELDS) { m ->
+                if (out.size >= max) throw StopReading   // inutile de lire 100 000 chaînes pour rien
+                toItem(LIVE, m)?.let { out += it }
+            }
+        } catch (e: Exception) {
+            if (e !== StopReading) throw e
         }
+        // le num du panel n'est pas fiable (souvent renuméroté par catégorie) : on impose le nôtre
+        out.forEachIndexed { i, c -> c.num = i + 1 }
         return out
     }
+
+    private object StopReading : RuntimeException(null, null, false, false)
 
     /** Recherche dans tout le catalogue, lu en flux sans le garder en mémoire. */
     fun search(kind: Int, query: String, max: Int = 150): List<Item> {
