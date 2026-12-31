@@ -8,6 +8,9 @@ import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
 
+/** Hôte d'une adresse de flux (« http://serveur.com:8080/live/… » → « serveur.com »). */
+private val HOST = Regex("^[a-zA-Z]+://([^/:]+)")
+
 const val LIVE = 0
 const val MOVIE = 1
 const val SERIES = 2
@@ -33,8 +36,17 @@ data class Item(
     /** Clé utilisée pour relier une chaîne au guide TV (XMLTV). */
     val key: String get() = tvgId.ifEmpty { name }.lowercase()
 
-    /** Clé stable pour les favoris et l'historique. */
-    val favKey: String get() = "$kind:" + id.ifEmpty { url }
+    /**
+     * Clé stable pour les favoris et l'historique. L'hôte en fait partie, pour exactement la même
+     * raison que dans pkey : deux fournisseurs numérotent tous les deux à partir de 1, et sans lui
+     * les favoris et les récents d'une playlist contaminaient ceux de l'autre.
+     * Sans identifiant (M3U), c'est l'adresse qui sert de clé : elle contient déjà l'hôte.
+     */
+    val favKey: String get() {
+        if (id.isEmpty()) return "$kind:$url"
+        val hote = HOST.find(url)?.groupValues?.get(1) ?: ""
+        return if (hote.isEmpty()) "$kind:$id" else "$kind:$hote:$id"
+    }
 
     fun toJson(): JSONObject = JSONObject()
         .put("kind", kind).put("id", id).put("name", name).put("logo", logo)

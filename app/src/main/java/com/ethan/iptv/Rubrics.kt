@@ -181,8 +181,14 @@ object Rubrics {
                         tvgId = c.item.tvgId.ifEmpty { donor?.tvgId ?: "" }, epgSid = sids)
                 }
             }
-            out[EVENTS] = events.sortedBy { if (it.first == "live") 0 else if (it.first == "next") 1 else 2 }
-                .map { it.second.copy(group = "FR · $EVENTS") }.toMutableList()
+            // Les matchs passent en tête de leur rubrique, SANS effacer ce que classify y avait rangé :
+            // une affectation écrasait ici toutes les chaînes classées « Matchs & événements »
+            // (CANAL+ LIVE, PPV, FFF TV…), qui disparaissaient alors de toute l'app.
+            if (events.isNotEmpty()) {
+                val ev = events.sortedBy { if (it.first == "live") 0 else if (it.first == "next") 1 else 2 }
+                    .map { it.second.copy(group = "FR · $EVENTS") }
+                out.getOrPut(EVENTS) { ArrayList() }.addAll(0, ev)
+            }
             return out
         }
     }

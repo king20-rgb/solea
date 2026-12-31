@@ -498,7 +498,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { if (current != null) goFull() }
         }
 
-        readItems("favItems").forEach { favItems[it.favKey] = it }
+        readItems("favItems").filter { !it.id.startsWith("replay") }.forEach { favItems[it.favKey] = it }
         recentItems += readItems("recentItems")
         locked += prefs.getStringSet("locked", emptySet()) ?: emptySet()
         adultAllowed += prefs.getStringSet("adultAllowed", emptySet()) ?: emptySet()
@@ -1620,7 +1620,7 @@ class MainActivity : AppCompatActivity() {
     private fun itemsFor(kind: Int, cat: String, cb: (List<Item>) -> Unit) {
         when {
             kind == SEARCH -> cb(searchResults)
-            cat == FAV -> cb(favItems.values.filter { it.kind == kind })
+            cat == FAV -> cb(favList(kind))
             // un épisode est stocké comme un film : on le sort de la rubrique Films,
             // et dans Séries on montre la série plutôt que l'épisode
             cat == RECENT && kind == MOVIE -> cb(recentItems.filter {
@@ -2574,7 +2574,24 @@ class MainActivity : AppCompatActivity() {
         showOsd()
     }
 
+    /**
+     * Rubrique sous laquelle un favori se range. Un épisode est stocké `kind = MOVIE` : partout
+     * ailleurs l'app l'écarte de la rubrique Films, seuls les favoris l'y comptaient encore.
+     */
+    private fun favKind(i: Item): Int =
+        if (i.kind == MOVIE && i.id.startsWith("ep")) SERIES else i.kind
+
+    /** Les favoris d'un type donné. Un replay n'en est jamais : son adresse périme en quelques jours. */
+    private fun favList(kind: Int): List<Item> =
+        favItems.values.filter { !it.id.startsWith("replay") && favKind(it) == kind }
+
     private fun toggleFav(i: Item) {
+        // un replay mis en favori était compté comme un film et son adresse périmait :
+        // on refuse de l'ajouter, tout en laissant retirer ceux déjà enregistrés
+        if (i.favKey !in favItems && i.id.startsWith("replay")) {
+            toast("Un replay n'est disponible que quelques jours : il ne peut pas être mis en favori")
+            return
+        }
         val added = if (i.favKey in favItems) { favItems.remove(i.favKey); false } else { favItems[i.favKey] = i; true }
         writeItems("favItems", favItems.values)
         toast(if (added) "★ Ajouté aux favoris" else "Retiré des favoris")
@@ -2878,7 +2895,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Favoris, rangés par type : chaînes, films, séries. */
     private fun favScreen() = openGrid("Favoris", "Tes chaînes, films et séries mis de côté", 3) {
-        val n = { k: Int -> favItems.values.count { it.kind == k } }
+        val n = { k: Int -> favList(k).size }
         listOf(
             Row(R.drawable.ic_tv, "TV en direct",
                 if (n(LIVE) > 0) "${n(LIVE)} chaîne${if (n(LIVE) > 1) "s" else ""}" else "Aucune chaîne") {
@@ -3307,7 +3324,9 @@ class MainActivity : AppCompatActivity() {
             Triple(if (m == 0) "Désactivé" else if (m < 60) "$m min" else "${m / 60} h${if (m % 60 > 0) " 30" else ""}",
                 if (m == 0) left == 0 else left in (m - 14)..m && left > 0, { setSleep(m) })
         })
-        section("Favoris", listOf(Triple(if (c.favKey in favs) "★ Dans mes favoris" else "☆ Ajouter aux favoris", c.favKey in favs, { toggleFav(c) })))
+        // un replay ne se met pas de côté : il n'existe que quelques jours chez le fournisseur
+        if (!c.id.startsWith("replay"))
+            section("Favoris", listOf(Triple(if (c.favKey in favs) "★ Dans mes favoris" else "☆ Ajouter aux favoris", c.favKey in favs, { toggleFav(c) })))
 
         side.visibility = View.VISIBLE
         ui.removeCallbacks(hideOsd)
@@ -3511,7 +3530,7 @@ class MainActivity : AppCompatActivity() {
             v.findViewById<TextView>(R.id.cat_name).text = if (isLocked) "🔒 $c" else c
             v.findViewById<TextView>(R.id.cat_count).text = when {
                 mode == SEARCH -> searchResults.size.toString()
-                c == FAV -> favItems.values.count { it.kind == mode }.toString()
+                c == FAV -> favList(mode).size.toString()
                 c == CONT -> inProgress().size.toString()
                 c == RECENT || isLocked -> ""
                 xt == null && c == ALL -> mList(mode).count(::visible).toString()
