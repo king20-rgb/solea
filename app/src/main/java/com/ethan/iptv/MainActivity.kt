@@ -1312,6 +1312,22 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Avancement d'une série : celui du dernier épisode commencé et pas terminé. */
+    private fun seriesProgress(s: Item): Float {
+        val e = recentItems.firstOrNull {
+            it.id.startsWith("ep") && it.group == s.name && !isDone(it.url)
+        } ?: return 0f
+        return progressOf(e.url)
+    }
+
+    /** « S2 E4 » du dernier épisode commencé d'une série, vide s'il n'y en a pas. */
+    private fun seriesResumeLabel(s: Item): String {
+        val e = recentItems.firstOrNull {
+            it.id.startsWith("ep") && it.group == s.name && !isDone(it.url)
+        } ?: return ""
+        return Regex("S\\d+ E\\d+").find(e.name)?.value ?: ""
+    }
+
     /** Vu jusqu'au bout : on ne le propose plus sur l'accueil. */
     private fun isDone(url: String) = prefs.getBoolean("done:$url", false) || progressOf(url) > 0.92f
 
@@ -1751,10 +1767,26 @@ class MainActivity : AppCompatActivity() {
             trace("autoQuality pre ${item0.name} -> ${it.name}")
             showStatus("${item0.name} ne passe pas sur cet appareil : ${it.name}.", 5_000)
         } ?: item0
-        // on garde la série ouverte sous la main, pour pouvoir enchaîner sans repasser par la fiche
+        // On garde la série sous la main pour pouvoir enchaîner. Peu importe par où on est arrivé :
+        // fiche, favoris, accueil ou recherche. Si on n'a pas ses saisons, on va les chercher.
         if (item.kind == MOVIE && item.id.startsWith("ep")) {
             val d = detail
-            if (d != null && seasons.isNotEmpty() && d.name == item.group) { epSeries = d; epAll = seasons }
+            if (d != null && seasons.isNotEmpty() && d.name == item.group) {
+                epSeries = d; epAll = seasons
+            } else if (epSeries?.name != item.group) {
+                epSeries = null
+                epAll = emptyMap()
+                val s = series.firstOrNull { it.name == item.group }
+                val x = xt
+                if (s != null && x != null) thread {
+                    try {
+                        val (_, eps) = x.seriesInfo(s.id)
+                        runOnUiThread {
+                            if (current?.group == item.group) { epSeries = s; epAll = eps; trace("epAll chargé") }
+                        }
+                    } catch (e: Exception) { trace("epAll ko") }
+                }
+            }
         }
         nextEp = null
         ui.removeCallbacks(endTick)
@@ -2900,14 +2932,17 @@ class MainActivity : AppCompatActivity() {
                 visibility = if (it.rating.isNotEmpty()) View.VISIBLE else View.GONE
             }
             v.findViewById<TextView>(R.id.p_name).text = (if (it.favKey in favs) "★ " else "") + it.name
-            v.findViewById<TextView>(R.id.p_sub).text = when (it.kind) {
-                LIVE -> "Chaîne · ${it.group}"
+            val reprise = if (it.kind == SERIES) seriesResumeLabel(it) else ""
+            v.findViewById<TextView>(R.id.p_sub).text = when {
+                it.kind == LIVE -> "Chaîne · ${it.group}"
+                reprise.isNotEmpty() -> "Reprendre $reprise"
                 else -> listOf(it.year, it.group).filter { s -> s.isNotEmpty() }.joinToString(" · ")
             }
-            val p = progressOf(it.url)
+            // la barre jaune s'affiche partout, films comme séries, quel que soit l'écran
+            val p = if (it.kind == SERIES) seriesProgress(it) else progressOf(it.url)
             v.findViewById<ProgressBar>(R.id.p_prog).apply {
                 progress = (p * 100).toInt()
-                visibility = if (it.kind == MOVIE && p > 0.01f) View.VISIBLE else View.GONE
+                visibility = if (it.kind != LIVE && p > 0.01f) View.VISIBLE else View.GONE
             }
             zoom(v, 1.07f)
             leftToCats(v, position % 5)
