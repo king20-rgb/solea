@@ -13,7 +13,7 @@
             <TextView android:id="@+id/hero_title" style="@style/T.Bold" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:ellipsize="end" android:maxLines="2" android:letterSpacing="-0.035" android:textSize="40sp" android:text="Bienvenue sur Soléa" />
             <TextView android:id="@+id/hero_sub" style="@style/T" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:ellipsize="end" android:singleLine="true" android:textColor="#C9CDD3" android:textSize="15sp" />
             <FrameLayout android:id="@+id/hero_bar" android:layout_width="220dp" android:layout_height="3dp" android:layout_marginTop="12dp" android:background="#3A3F48" android:visibility="gone">
-                <View android:id="@+id/hero_fill" android:layout_width="0dp" android:layout_height="match_parent" android:background="@color/ink" />
+                <View android:id="@+id/hero_fill" android:layout_width="0dp" android:layout_height="match_parent" android:background="@color/sun" />
             </FrameLayout>
         </LinearLayout>
         <LinearLayout android:id="@+id/hero_card" android:layout_width="380dp" android:layout_height="wrap_content" android:layout_gravity="end|top" android:layout_marginTop="24dp" android:background="@drawable/hero_card_bg" android:orientation="vertical" android:padding="26dp" android:visibility="gone">

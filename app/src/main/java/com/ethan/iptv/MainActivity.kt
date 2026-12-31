@@ -1128,7 +1128,8 @@ class MainActivity : AppCompatActivity() {
         r.findViewById<View>(R.id.t_live).setOnClickListener { openBrowse(LIVE) }
         r.findViewById<View>(R.id.t_movies).setOnClickListener {
             when {
-                inProgress().isNotEmpty() -> openBrowse(MOVIE, CONT)
+                // « Continuer » ne contenait souvent que des épisodes : la tuile Films
+                // emmenait alors sur des séries et le catalogue devenait inaccessible
                 catList[MOVIE].isNullOrEmpty() -> toast("Pas de films dans cette playlist")
                 else -> openBrowse(MOVIE)
             }
@@ -1198,7 +1199,9 @@ class MainActivity : AppCompatActivity() {
         r.findViewById<TextView>(R.id.home_live_extra).text =
             c?.let { "Dernière : ${it.name}" + (nowNext(it).first?.let { n -> " · ${n.title}" } ?: "") } ?: "Choisis une chaîne pour commencer"
         // un épisode n'est pas un film : chaque carte annonce ce qui la concerne vraiment
-        val v = recentItems.firstOrNull { it.kind == MOVIE && !it.id.startsWith("ep") && !isDone(it.url) }
+        val v = recentItems.firstOrNull {
+            it.kind == MOVIE && !it.id.startsWith("ep") && !it.id.startsWith("replay") && !isDone(it.url)
+        }
         r.findViewById<TextView>(R.id.home_movies_extra).text =
             if (v != null) "Reprendre : ${v.name}" else "Reprise auto là où tu t'es arrêté"
         val e = recentItems.firstOrNull { it.id.startsWith("ep") && !isDone(it.url) }
@@ -1377,9 +1380,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Vu jusqu'au bout : on ne le propose plus sur l'accueil. */
-    private fun isDone(url: String) =
-        prefs.getBoolean("done:${pkey(url)}", false) || prefs.getBoolean("done:$url", false) ||
-            progressOf(url) > 0.92f
+    /** Marqué « vu » explicitement. À lire sans passer par la position, que markDone efface. */
+    private fun doneFlag(url: String) =
+        prefs.getBoolean("done:${pkey(url)}", false) || prefs.getBoolean("done:$url", false)
+
+    private fun isDone(url: String) = doneFlag(url) || progressOf(url) > 0.92f
 
     /** Marque un film ou un épisode comme terminé et oublie sa position. */
     private fun markDone(url: String) {
@@ -1407,13 +1412,16 @@ class MainActivity : AppCompatActivity() {
             cat == FAV -> cb(favItems.values.filter { it.kind == kind })
             // un épisode est stocké comme un film : on le sort de la rubrique Films,
             // et dans Séries on montre la série plutôt que l'épisode
-            cat == RECENT && kind == MOVIE ->
-                cb(recentItems.filter { it.kind == MOVIE && !it.id.startsWith("ep") })
+            cat == RECENT && kind == MOVIE -> cb(recentItems.filter {
+                it.kind == MOVIE && !it.id.startsWith("ep") && !it.id.startsWith("replay")
+            })
+            // en Xtream la liste des séries est vide : à défaut de la fiche, on garde l'épisode,
+            // qui reste lisible d'un clic
             cat == RECENT && kind == SERIES -> cb(
                 (recentItems.filter { it.kind == SERIES } +
                     recentItems.filter { it.id.startsWith("ep") }
-                        .mapNotNull { e -> series.firstOrNull { it.name == e.group } })
-                    .distinctBy { it.favKey }
+                        .map { e -> series.firstOrNull { it.name == e.group } ?: e })
+                    .distinctBy { if (it.kind == SERIES) it.name else it.group }
             )
             cat == RECENT -> cb(recentItems.filter { it.kind == kind })
             cat == CONT -> cb(inProgress())
@@ -1834,7 +1842,10 @@ class MainActivity : AppCompatActivity() {
     /** Premier épisode pas encore terminé de la saison affichée. */
     private fun nextEpisode(): Episode? {
         val eps = seasons[curSeason] ?: return null
-        return eps.firstOrNull { progressOf(it.url) in 0.01f..0.95f } ?: eps.firstOrNull { progressOf(it.url) < 0.95f } ?: eps.firstOrNull()
+        // un épisode terminé ne doit jamais être reproposé comme « le prochain »
+        return eps.firstOrNull { !isDone(it.url) && progressOf(it.url) >= 0.01f }
+            ?: eps.firstOrNull { !isDone(it.url) }
+            ?: eps.firstOrNull()
     }
 
     private fun refreshDetailButtons() {
@@ -1880,12 +1891,15 @@ class MainActivity : AppCompatActivity() {
         prefs.getLong("dur:${pkey(url)}", 0).takeIf { it > 0 } ?: prefs.getLong("dur:$url", 0)
 
     private fun resumePos(url: String): Long {
+        if (doneFlag(url)) return 0
         val p = getPos(url)
         val d = getDur(url)
-        return if (d > 0 && p > 15_000 && p < d * 0.95) p else 0
+        // sans durée connue, on reprend quand même : c'est le cas de beaucoup de flux
+        return if (p > 15_000 && (d <= 0L || p < d * 0.95)) p else 0
     }
 
     private fun progressOf(url: String): Float {
+        if (doneFlag(url)) return 1f      // vu jusqu'au bout : barre pleine, surtout pas barre vide
         val d = getDur(url)
         return if (d > 0) getPos(url).toFloat() / d else 0f
     }
@@ -1925,10 +1939,13 @@ class MainActivity : AppCompatActivity() {
             } else if (epSeries?.name != item.group) {
                 epSeries = null
                 epAll = emptyMap()
-                val s = series.firstOrNull { it.name == item.group }
                 val x = xt
-                if (s != null && x != null) thread {
+                if (x != null) thread {
                     try {
+                        // en Xtream `series` est vide : on interroge le serveur pour retrouver la série
+                        val s = series.firstOrNull { it.name == item.group }
+                            ?: x.search(SERIES, item.group, 5).firstOrNull { it.name == item.group }
+                            ?: return@thread
                         val (_, eps) = x.seriesInfo(s.id)
                         runOnUiThread {
                             if (current?.group == item.group) { epSeries = s; epAll = eps; trace("epAll chargé") }
@@ -3129,7 +3146,10 @@ class MainActivity : AppCompatActivity() {
             zoom(v, 1.07f)
             leftToCats(v, position % 5)
             v.setOnClickListener { _ ->
-                if (it.kind == LIVE) { play(it); goFull() } else openDetail(it)
+                // un épisode ou un replay n'a pas de fiche : l'ouvrir donnait un écran vide
+                if (it.kind == LIVE || it.id.startsWith("ep") || it.id.startsWith("replay")) {
+                    play(it); goFull()
+                } else openDetail(it)
             }
             v.setOnLongClickListener { _ ->
                 toggleFav(it)
