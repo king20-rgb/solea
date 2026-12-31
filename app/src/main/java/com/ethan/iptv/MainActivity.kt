@@ -111,15 +111,32 @@ class MainActivity : AppCompatActivity() {
     private var liveFailed = false            // les trois tentatives ont échoué : plus rien ne sera retenté
     private fun numOf(c: Item): Int = liveNums[c.favKey] ?: 0
     private var movies: List<Item> = emptyList()
+
+    /**
+     * Lu depuis un fil de fond (lighterEpisode, et la recherche de la série au lancement d'un
+     * épisode) alors qu'il est écrit sur le fil principal : sans @Volatile, rien ne garantit que
+     * le fil de fond voie la dernière écriture. Le risque est réel au changement de playlist —
+     * le fil verrait encore les séries de l'ancien compte et fabriquerait un épisode avec ses
+     * adresses. Le coût d'une lecture volatile, sur une liste relue quelques fois par film, est nul.
+     */
+    @Volatile
     private var series: List<Item> = emptyList()
     private var catList: Map<Int, List<Cat>> = emptyMap()
-    private val cache = HashMap<String, List<Item>>()
+    /**
+     * ConcurrentHashMap et non HashMap : vodPool parcourt ce cache depuis un fil de fond pendant
+     * qu'une catégorie qui finit de charger l'écrit sur le fil principal. Un HashMap modifié en
+     * cours de parcours lève une exception, et la bascule automatique de qualité se retrouvait
+     * sans vivier où chercher une version plus légère — au hasard du moment où elle tombait.
+     */
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, List<Item>>()
     private val epgShort = HashMap<String, List<Prog>>()
     private val epgAsked = HashSet<String>()
     private var epgShown: Item? = null
     private var searchResults: List<Item> = emptyList()
     private var loadGen = 0
     private var epg: Map<String, List<Prog>> = emptyMap()
+    /** Lu depuis les fils de fond (lighterEpisode) : voir la note sur `series`. */
+    @Volatile
     private var xt: Xtream? = null
     private var accountInfo = ""
     private var expiry = ""
@@ -1829,6 +1846,19 @@ class MainActivity : AppCompatActivity() {
                         epsView.adapter = EpisodeAdapter()
                         seasonsView.visibility = View.VISIBLE
                         epsView.visibility = View.VISIBLE
+                        // Un surlignage que personne ne voit ne sert à rien : sur une série à huit
+                        // saisons, la saison déduite restait hors écran, tout à droite, et la fiche
+                        // s'ouvrait en montrant la saison 1 alors que le bouton annonçait « S6 E3 ».
+                        // Un décalage est laissé à gauche pour qu'on voie qu'il y a des saisons avant.
+                        val iSaison = s.keys.indexOf(curSeason)
+                        if (iSaison > 0) (seasonsView.layoutManager as? LinearLayoutManager)
+                            ?.scrollToPositionWithOffset(iSaison, dp(110f).toInt())
+                        // même raison pour la bande d'épisodes : l'épisode que « Lecture » va lancer
+                        // doit être visible, pas quatorze cases plus loin
+                        val aLire = nextEpisode()
+                        val iEp = s[curSeason].orEmpty().indexOfFirst { it.id == aLire?.id }
+                        if (iEp > 0) (epsView.layoutManager as? LinearLayoutManager)
+                            ?.scrollToPositionWithOffset(iEp, dp(60f).toInt())
                     } else {
                         r.findViewById<TextView>(R.id.d_plot).text = "Aucun épisode disponible pour cette série."
                     }
@@ -1895,16 +1925,31 @@ class MainActivity : AppCompatActivity() {
         return if (ms in 60_000..43_200_000) ms else 0L
     }
 
-    /** Mémorise la durée annoncée par le serveur, sinon la barre d'avancement ment. */
-    private fun rememberDur(url: String, annonce: String) {
-        if (getDur(url) <= 0) durMs(annonce).takeIf { it > 0 }?.let {
-            prefs.edit().putLong("dur:${pkey(url)}", it).apply()
+    /**
+     * Mémorise la durée annoncée par le serveur, sinon la barre d'avancement ment.
+     *
+     * Le panel donne la durée sous deux formes : un entier `duration_secs`, qui ne s'interprète
+     * pas, et la chaîne « 00:42:13 », qu'il faut décortiquer. On croit l'entier d'abord — mais
+     * seulement s'il tient dans des bornes plausibles ET s'il ne contredit pas la chaîne quand
+     * les deux sont là. Certains panels écrivent des minutes ou des millisecondes sous ce nom, et
+     * une durée fausse marquerait l'épisode « vu » au bout de quelques secondes : en cas de
+     * désaccord, c'est la chaîne, sans ambiguïté, qui tranche.
+     */
+    private fun rememberDur(url: String, secondes: Int, annonce: String) {
+        if (getDur(url) > 0) return
+        val texte = durMs(annonce)
+        val entier = if (secondes in 60..43_200) secondes * 1000L else 0L
+        val ms = when {
+            entier > 0 && texte > 0 && kotlin.math.abs(entier - texte) > texte / 10 -> texte
+            entier > 0 -> entier
+            else -> texte
         }
+        if (ms > 0) prefs.edit().putLong("dur:${pkey(url)}", ms).apply()
     }
 
     private fun epItem(s: Item, e: Episode): Item {
         // effet de bord assumé et nommé : un Item d'épisode n'existe que pour être lu
-        rememberDur(e.url, e.duration)
+        rememberDur(e.url, e.durationSecs, e.duration)
         return Item(
             MOVIE, "ep${e.id}", "${s.name} · S${e.season} E${e.num}", e.image.ifEmpty { s.logo }, s.name, e.url
         )
@@ -3546,7 +3591,9 @@ class MainActivity : AppCompatActivity() {
             v.findViewById<ImageView>(R.id.ep_img).load(e.image.ifEmpty { null }) { crossfade(true) }
             v.findViewById<TextView>(R.id.ep_num).text = "S${e.season} · E${e.num}"
             v.findViewById<TextView>(R.id.ep_title).text = e.title.ifEmpty { "Épisode ${e.num}" }
-            v.findViewById<TextView>(R.id.ep_dur).text = e.duration
+            // certains panels ne donnent que l'entier : mieux vaut « 42 min » qu'une case vide
+            v.findViewById<TextView>(R.id.ep_dur).text =
+                e.duration.ifEmpty { if (e.durationSecs >= 60) "${e.durationSecs / 60} min" else "" }
             val p = progressOf(e.url)
             v.findViewById<ProgressBar>(R.id.ep_prog).apply {
                 progress = (p * 100).toInt()

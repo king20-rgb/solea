@@ -32,6 +32,10 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
     private var tz: java.util.TimeZone = java.util.TimeZone.getDefault()
     private val catNames = HashMap<String, String>()   // "kind:id" -> nom
     private val rawCats = HashMap<String, String>()    // "kind:id" -> nom brut du fournisseur
+    // écrit à la connexion sur un fil, relu depuis les fils qui ouvrent une catégorie : sans
+    // @Volatile, le verrou de `rubric()` ne protège rien — un fil pourrait voir une carte encore
+    // à moitié construite et afficher une rubrique vide.
+    @Volatile
     private var rubricCache: Map<String, List<Item>>? = null
     private val RUB = "rub:"
 
@@ -297,11 +301,14 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
                 if (eid.isEmpty()) continue
                 val s = e.optInt("season", 1)
                 val info = e.optJSONObject("info")
+                // duration_secs est tantôt dans « info », tantôt à la racine de l'épisode
+                val secs = (info?.optInt("duration_secs", 0) ?: 0).takeIf { it > 0 } ?: e.optInt("duration_secs", 0)
                 out.getOrPut(s) { ArrayList() } += Episode(
                     eid, s, e.optInt("episode_num", i + 1), e.optString("title"),
                     "$base/series/$user/$pass/$eid.${e.optString("container_extension", "mp4")}",
                     info?.optString("movie_image") ?: "",
-                    info?.optString("duration") ?: ""
+                    info?.optString("duration") ?: "",
+                    secs
                 )
             }
         }

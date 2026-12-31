@@ -59,7 +59,10 @@ data class Episode(
     val title: String,
     val url: String,
     val image: String,
-    val duration: String
+    /** Durée telle que le panel l'écrit (« 00:42:13 »), affichée sur la vignette de l'épisode. */
+    val duration: String,
+    /** La même durée en secondes quand le panel la donne (0 sinon) : un entier ne s'interprète pas. */
+    val durationSecs: Int = 0
 )
 
 /** Une catégorie (id côté serveur + nom affiché). */
