@@ -407,6 +407,15 @@ class MainActivity : AppCompatActivity() {
                 showStatus("« $nom » refusée par le serveur (HTTP $code) : une autre lecture est sans doute en cours sur ton abonnement. Ferme l'appli IPTV de ton téléphone, attends 30 s, puis réessaie.", 14_000)
             code == 401 ->
                 showStatus("Identifiants refusés par le serveur (HTTP 401) : vérifie tes codes dans Réglages › Mes playlists.", 14_000)
+            // un replay n'existe que quelques jours : ce n'est pas un problème de format
+            code == 404 && current?.id?.startsWith("replay") == true ->
+                showStatus("Ce replay n'est plus disponible chez ton fournisseur (HTTP 404).", 14_000)
+            // chaîne retirée du catalogue mais restée en favori ou en récent : changer le format
+            // des flux rechargeait toute la playlist pour rien
+            code == 404 && current?.kind == LIVE && channels().isNotEmpty() &&
+                channels().none { it.favKey == current?.favKey } ->
+                showStatus("« $nom » n'existe plus chez ton fournisseur (HTTP 404) : retire-la de tes favoris " +
+                    "(appui long sur la chaîne) et choisis-en une autre.", 14_000)
             code == 404 ->
                 showStatus("Flux introuvable (HTTP 404) : essaie « Format des flux : MPEG-TS » dans les Réglages.", 14_000)
             code >= 500 ->
@@ -918,10 +927,15 @@ class MainActivity : AppCompatActivity() {
             back(); return
         }
         saveProgress()
+        // un replay est écarté de « Reprendre », de « Récents » et de l'accueil : il repart
+        // toujours de zéro. Promettre le contraire était un mensonge pour ce seul cas.
+        val replay = c.id.startsWith("replay")
         AlertDialog.Builder(this)
             .setTitle("Quitter la lecture ?")
-            .setMessage("Tu es à ${fmtTime(player.currentPosition)}. Soléa garde ta place et te la reproposera sur l'accueil.")
-            .setPositiveButton("Reprendre plus tard") { _, _ -> back() }
+            .setMessage("Tu es à ${fmtTime(player.currentPosition)}. " + (if (replay)
+                "Un replay ne se reprend pas : en revenant, il repartira du début."
+            else "Soléa garde ta place et te la reproposera sur l'accueil."))
+            .setPositiveButton(if (replay) "Quitter" else "Reprendre plus tard") { _, _ -> back() }
             .setNegativeButton("Continuer à regarder", null)
             .show()
     }
@@ -2452,7 +2466,6 @@ class MainActivity : AppCompatActivity() {
     private fun checkUpdate(manual: Boolean) {
         val last = prefs.getLong("lastUpdateCheck", 0)
         if (!manual && System.currentTimeMillis() - last < 12 * 3_600_000L) return
-        prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
         if (manual) showStatus("Recherche d'une mise à jour…", 0)
         thread {
             try {
@@ -2468,7 +2481,14 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     status.visibility = View.GONE
                     trace("update latest=$latest mine=$mine")
-                    if (latest > mine) {
+                    // écrit seulement maintenant : noté avant l'appel réseau, le moindre échec
+                    // bloquait toute nouvelle vérification pendant douze heures
+                    prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
+                    if (latest == 0) {
+                        // balise illisible : on n'en sait rien, surtout ne pas annoncer « à jour »
+                        trace("updateTagUnreadable")
+                        if (manual) toast("Impossible de lire la dernière version publiée : réessaie plus tard")
+                    } else if (latest > mine) {
                         AlertDialog.Builder(this)
                             .setTitle("Nouvelle version de Soléa")
                             .setMessage("La version 1.0.$latest est disponible (tu as la 1.0.$mine).\nTes playlists et favoris sont conservés.")
@@ -2493,7 +2513,23 @@ class MainActivity : AppCompatActivity() {
                 val base = if (Build.VERSION.SDK_INT >= 24) cacheDir else (externalCacheDir ?: cacheDir)
                 val dir = java.io.File(base, "maj").apply { mkdirs() }
                 val f = java.io.File(dir, "Solea.apk")
-                Net.open(url).use { inp -> f.outputStream().use { out -> inp.copyTo(out) } }
+                // on télécharge à côté, puis on vérifie : un APK tronqué par une coupure réseau
+                // faisait répondre « Application non installée » sans la moindre raison
+                val part = java.io.File(dir, "Solea.apk.part")
+                part.delete()
+                Net.open(url).use { inp -> part.outputStream().use { out -> inp.copyTo(out) } }
+                if (packageManager.getPackageArchiveInfo(part.absolutePath, 0) == null) {
+                    part.delete()
+                    trace("updateTruncated")
+                    runOnUiThread { showStatus("Mise à jour incomplète : le téléchargement a été coupé. Réessaie.", 10_000) }
+                    return@thread
+                }
+                f.delete()
+                if (!part.renameTo(f)) {
+                    part.delete()
+                    runOnUiThread { showStatus("Mise à jour impossible : plus de place sur la box ?", 10_000) }
+                    return@thread
+                }
                 runOnUiThread {
                     status.visibility = View.GONE
                     val uri = if (Build.VERSION.SDK_INT >= 24)
@@ -2544,7 +2580,9 @@ class MainActivity : AppCompatActivity() {
             sub.text = next?.let { "Ensuite ${hhmm.format(Date(it.start))} : ${it.title}" } ?: c.group
             hint.text = "▲▼ zapper   ◀ liste   ☰ options"
         } else {
-            val d = player.duration.takeIf { it > 0 } ?: 0L
+            // repli sur la durée enregistrée, comme le font déjà endTick et skipIntro :
+            // sans lui un replay n'avait jamais de barre d'avancement
+            val d = player.duration.takeIf { it > 0 } ?: getDur(c.url)
             val p = player.currentPosition
             line.text = if (player.isPlaying || player.playWhenReady) "▶  Lecture" else "⏸  Pause"
             title.text = c.name
@@ -3201,6 +3239,10 @@ class MainActivity : AppCompatActivity() {
         val x = xt ?: return
         val rp = Item(MOVIE, "replay${c.id}-${p.start}", "${c.name} · ${p.title} (replay)", c.logo, c.group,
             x.replayUrl(c.id, p.start, p.stop))
+        // Un flux timeshift n'annonce aucune durée au lecteur : la barre d'avancement restait
+        // à zéro pendant trois quarts d'heure. La durée, on la connaît pourtant : c'est celle
+        // du programme. On l'enregistre avant de lancer, updateOsd ira la chercher.
+        rememberDur(rp.url, ((p.stop - p.start) / 1000L).coerceIn(0L, 86_400L).toInt(), "")
         trace("replay ${c.name} ${hhmm.format(Date(p.start))}")
         play(rp, 0L)
         goFull()
