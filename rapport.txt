@@ -33,5 +33,8 @@
    🎞 90th percentile: 34ms
    ✓ ◀ ramène à la catégorie en cours en 0.0 s  (catFocus=IT · Pays 34)
 13 retour_categories : ok
+   ✓ retour accueil en 0.0 s  (screen=home)
+   ✓ films : pays « FR » reconnu, préfixe « FR - » retiré en 0.0 s  (list mode=1 cat=FR · Nouveautés n=3 first=Mistral (2024))
+14 films_grille : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
