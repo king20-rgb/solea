@@ -109,6 +109,14 @@ class MainActivity : AppCompatActivity() {
     /** Numéro imposé par l'app : la même table sert à l'affichage et au zapping. */
     private var liveNums: Map<String, Int> = emptyMap()
     private var liveFailed = false            // les trois tentatives ont échoué : plus rien ne sera retenté
+
+    /**
+     * `allLive` s'arrête à 20 000 chaînes : au-delà, l'absence d'une chaîne dans `channels()` ne
+     * prouve plus qu'elle a disparu du catalogue. Sans ce drapeau, toute chaîne classée après la
+     * 20 000e était déclarée supprimée sur un 404, et le conseil « essaie MPEG-TS » était masqué.
+     * Toujours false en M3U, où la playlist est chargée en entier.
+     */
+    private var liveTruncated = false
     private fun numOf(c: Item): Int = liveNums[c.favKey] ?: 0
     private var movies: List<Item> = emptyList()
 
@@ -417,7 +425,7 @@ class MainActivity : AppCompatActivity() {
                 showStatus("Ce replay n'est plus disponible chez ton fournisseur (HTTP 404).", 14_000)
             // chaîne retirée du catalogue mais restée en favori ou en récent : changer le format
             // des flux rechargeait toute la playlist pour rien
-            code == 404 && current?.kind == LIVE && channels().isNotEmpty() &&
+            code == 404 && current?.kind == LIVE && channels().isNotEmpty() && !liveTruncated &&
                 channels().none { it.favKey == current?.favKey } ->
                 showStatus("« $nom » n'existe plus chez ton fournisseur (HTTP 404) : retire-la de tes favoris " +
                     "(appui long sur la chaîne) et choisis-en une autre.", 14_000)
@@ -1145,7 +1153,7 @@ class MainActivity : AppCompatActivity() {
                     // loadGen protège les catégories et la recherche : sans lui, un chargement de
                     // l'ancien compte revenait remplir le cache du nouveau, avec ses propres flux.
                     loadGen++
-                    liveAll = emptyList(); liveNums = emptyMap()
+                    liveAll = emptyList(); liveNums = emptyMap(); liveTruncated = false
                     val gen = ++liveGen
                     if (lg != null) {
                         accountInfo = lg.info
@@ -1214,6 +1222,7 @@ class MainActivity : AppCompatActivity() {
                                             epgUrlPending = ""
                                             loadEpg(u)
                                         }
+                                        liveTruncated = all.size >= 20000
                                         if (all.size >= 20000) showStatus(
                                             "Catalogue très grand : seules les ${all.size} premières chaînes ont un numéro.", 6_000)
                                         if (screen == "browse" && mode == LIVE) listView.adapter?.notifyDataSetChanged()
@@ -1256,23 +1265,44 @@ class MainActivity : AppCompatActivity() {
         val gen = liveGen
         thread {
             try {
-                val map = Net.open(url).use { Epg.load(it, keys) }
+                val guide = Net.open(url).use { Epg.load(it, keys) }
+                val map = guide.map
                 runOnUiThread {
                     // playlist changée entre-temps : ce guide-là n'est plus le bon
                     if (gen != liveGen) return@runOnUiThread
                     epg = map
-                    trace("epg channels=${map.size}/${keys.size}")
+                    trace("epg channels=${map.size}/${keys.size} tronque=${guide.tronque}")
                     // un guide qui se charge sans correspondre à aucune chaîne ressemblait
                     // exactement à un guide absent : on le dit, sinon le lien semble ignoré
-                    if (map.isEmpty()) showStatus(
-                        "Guide TV chargé, mais aucune de tes chaînes n'y figure : ce lien XMLTV ne " +
-                            "correspond pas à cette playlist.", 12_000)
+                    when {
+                        map.isEmpty() -> showStatus(
+                            "Guide TV chargé, mais aucune de tes chaînes n'y figure : ce lien XMLTV ne " +
+                                "correspond pas à cette playlist.", 12_000)
+                        // un plafond atteint ampute le guide : le taire laisserait croire que le
+                        // fournisseur ne publie rien pour les chaînes restées vides
+                        guide.tronque -> showStatus(
+                            "Guide TV trop volumineux pour cet appareil : ${map.size} chaînes sur " +
+                                "${keys.size} ont un programme, et certaines s'arrêtent avant la fin " +
+                                "des 36 h. Le reste du guide a été écarté faute de mémoire.", 12_000)
+                    }
                     if (screen == "browse") listView.adapter?.notifyDataSetChanged()
                     if (screen == "home") refreshHome()
                     if (screen == "epg") epgRows.adapter?.notifyDataSetChanged()
                 }
-            } catch (e: Exception) {
-                runOnUiThread { toast("Guide TV indisponible (${e.message})") }
+            } catch (e: Throwable) {
+                // Throwable et non Exception : un gros XMLTV lève un OutOfMemoryError, qui est un
+                // Error. Non attrapé, il tuait le fil et fermait l'application à chaque ouverture,
+                // puisque le lien du guide est enregistré dans le profil.
+                val quoi = if (e is OutOfMemoryError)
+                    "Guide TV trop volumineux pour la mémoire de cet appareil : il n'a pas pu être chargé. " +
+                        "Les chaînes et la lecture fonctionnent normalement."
+                else "Guide TV indisponible (${e.message})"
+                trace("epg ko $e")
+                runOnUiThread {
+                    if (gen != liveGen) return@runOnUiThread
+                    epg = emptyMap()
+                    showStatus(quoi, 12_000)
+                }
             }
         }
     }

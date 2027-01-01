@@ -321,12 +321,41 @@ object Epg {
         }
     }
 
+    /**
+     * Plafond du nombre de programmes gardés pour une seule chaîne.
+     * La fenêtre fait 39 h : 80 programmes, c'est une grille d'une demi-heure de bout en bout
+     * (78 créneaux), donc au-dessus de toutes les grilles réelles (1 h le plus souvent). Seuls les
+     * flux pathologiques — un « programme » toutes les cinq minutes — sont coupés, et coupés dans
+     * l'ordre du fichier : les XMLTV des fournisseurs listent chaque chaîne chronologiquement,
+     * ce qui sacrifie le futur lointain et laisse intactes l'heure courante et la soirée.
+     */
+    const val MAX_PAR_CHAINE = 80
+
+    /**
+     * Plafond global, mémoire oblige. Un Prog coûte environ 800 octets (deux longs, un titre, un
+     * résumé plafonné à 300 caractères, soit 600 octets en UTF-16) : 40 000 programmes plafonnent
+     * le guide autour de 32 Mo, soit un sixième d'un tas de 192 Mo, de quoi laisser vivre le
+     * lecteur vidéo. Sans ce plafond, le contre-lecteur a mesuré 96 Mo à 8 000 chaînes et un
+     * OutOfMemoryError à 20 000.
+     */
+    const val MAX_PROGRAMMES = 40_000
+
+    /** Le guide lu, et le fait qu'un plafond l'ait amputé — sans quoi l'amputation serait muette. */
+    data class Guide(val map: Map<String, List<Prog>>, val tronque: Boolean)
+
     /** Lit un fichier XMLTV en flux et ne garde que les chaînes de la playlist, de -3 h à +36 h. */
-    fun load(stream: InputStream, keys: Set<String>): Map<String, List<Prog>> {
+    fun load(
+        stream: InputStream,
+        keys: Set<String>,
+        maxProgrammes: Int = MAX_PROGRAMMES,
+        maxParChaine: Int = MAX_PAR_CHAINE
+    ): Guide {
         val now = System.currentTimeMillis()
         val from = now - 3 * 3_600_000L
         val to = now + 36 * 3_600_000L
         val out = HashMap<String, MutableList<Prog>>()
+        var total = 0
+        var tronque = false
         val p = Xml.newPullParser()
         p.setInput(stream, null)
         var ch: String? = null
@@ -358,17 +387,28 @@ object Epg {
                     if (p.name == "programme") {
                         val c = ch
                         if (c != null && c in keys && stop > from && start < to) {
-                            out.getOrPut(c) { ArrayList() }.add(Prog(start, stop, title, desc))
+                            val list = out.getOrPut(c) { ArrayList() }
+                            if (list.size >= maxParChaine) tronque = true
+                            else {
+                                list.add(Prog(start, stop, title, desc))
+                                total++
+                            }
                         }
                         ch = null
                     }
                     tag = ""
                 }
             }
+            // plafond global atteint : on arrête de lire. Continuer ne ferait que brûler du réseau
+            // et du processeur pour des programmes qu'on ne garderait pas de toute façon.
+            if (total >= maxProgrammes) {
+                tronque = true
+                break
+            }
             ev = p.next()
         }
         out.values.forEach { list -> list.sortBy { it.start } }
-        return out
+        return Guide(out, tronque)
     }
 }
 
