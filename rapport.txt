@@ -1,5 +1,6 @@
    écran : Physical size: 1920x1080 · Physical density: 160 · Override density: 320
    ✓ écran de connexion affiché en 0.2 s  (screen=login)
 01 connexion : ok
+02 connexion_focus_bouton : ok
 
 PROBLÈMES : aucun
