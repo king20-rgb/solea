@@ -356,6 +356,14 @@ object Epg {
     /** Le guide lu, et le fait qu'un plafond l'ait amputé — sans quoi l'amputation serait muette. */
     data class Guide(val map: Map<String, List<Prog>>, val tronque: Boolean)
 
+    /**
+     * Coupe à n caractères sans scinder une paire de substituts UTF-16 : `take(300)` pouvait
+     * trancher un emoji en deux, et la moitié restante s'affichait en carré vide.
+     */
+    private fun coupe(s: String, n: Int): String =
+        if (s.length <= n) s
+        else s.substring(0, if (Character.isHighSurrogate(s[n - 1])) n - 1 else n)
+
     /** Lit un fichier XMLTV en flux et ne garde que les chaînes de la playlist, de -3 h à +36 h. */
     fun load(
         stream: InputStream,
@@ -394,7 +402,7 @@ object Epg {
                     if (tag == "title" && title.isEmpty()) title = p.text.trim()
                     // 300 caractères suffisent largement à l'affichage : un gros XMLTV garde
                     // une description pour chaque programme de chaque chaîne, soit des dizaines de Mo
-                    else if (tag == "desc" && desc.isEmpty()) desc = p.text.trim().take(300)
+                    else if (tag == "desc" && desc.isEmpty()) desc = coupe(p.text.trim(), 300)
                 }
                 XmlPullParser.END_TAG -> {
                     if (p.name == "programme") {

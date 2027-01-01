@@ -1,0 +1,3 @@
+# Caches Python des scripts de génération : régénérés à chaque exécution
+__pycache__/
+*.pyc

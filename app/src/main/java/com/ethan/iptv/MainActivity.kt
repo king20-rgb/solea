@@ -407,9 +407,9 @@ class MainActivity : AppCompatActivity() {
         val nom = current?.name ?: ""
         trace("playError ${error.errorCodeName} http=$code")
         when {
-            (code == 403 || code == 401) && !uaSwapped && current != null -> {
+            (code == 403 || code == 401) && uaSwappedFor != current?.favKey && current != null -> {
                 // le serveur refuse peut-être la signature VLC sur les flux : on retente sous notre propre nom
-                uaSwapped = true
+                uaSwappedFor = current?.favKey
                 httpFactory.setUserAgent(if (streamUa() == Net.UA) Net.UA_SOLEA else Net.UA)
                 trace("uaRetry")
                 showStatus("Nouvelle tentative…", 0)
@@ -773,7 +773,13 @@ class MainActivity : AppCompatActivity() {
     /** Signature envoyée aux flux : VLC par défaut, ou la nôtre si l'utilisateur la préfère. */
     private fun streamUa() = if (prefs.getBoolean("uaSolea", false)) Net.UA_SOLEA else Net.UA
     private lateinit var httpFactory: DefaultHttpDataSource.Factory
-    private var uaSwapped = false
+    /**
+     * Clé de la chaîne pour laquelle la signature a été échangée après un 403.
+     * Un simple booléen restait vrai pour toute la session : la signature envoyée restait
+     * l'inverse du réglage affiché, et plus aucune reprise n'était tentée sur les chaînes
+     * suivantes. On repart donc du réglage à chaque nouvelle lecture.
+     */
+    private var uaSwappedFor: String? = null
 
     private fun setupPlayer() {
         val http = DefaultHttpDataSource.Factory()
@@ -2430,6 +2436,13 @@ class MainActivity : AppCompatActivity() {
         retries = 0
         altTried = false
         decodeFallbacks = 0
+        // nouvelle chaîne : on repart du réglage affiché. Sans cela la signature échangée pour
+        // réussir un 403 restait en place, et la reprise n'était plus retentée ailleurs.
+        // La reprise elle-même rejoue la même chaîne : sa signature échangée est donc conservée.
+        if (uaSwappedFor != null && uaSwappedFor != item.favKey) {
+            uaSwappedFor = null
+            httpFactory.setUserAgent(streamUa())
+        }
         audioNoted = ""
         ui.removeCallbacks(watchdog)
         if (item.kind == LIVE) ui.postDelayed(watchdog, 10_000)
@@ -2537,9 +2550,11 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     status.visibility = View.GONE
                     trace("update latest=$latest mine=$mine")
-                    // écrit seulement maintenant : noté avant l'appel réseau, le moindre échec
-                    // bloquait toute nouvelle vérification pendant douze heures
-                    prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
+                    // écrit seulement maintenant, et seulement si la balise a pu être lue : noté
+                    // avant l'appel réseau, le moindre échec bloquait toute nouvelle vérification
+                    // pendant douze heures ; écrit sur une balise illisible, il faisait la même
+                    // chose alors qu'on n'avait rien appris du tout.
+                    if (latest != 0) prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
                     if (latest == 0) {
                         // balise illisible : on n'en sait rien, surtout ne pas annoncer « à jour »
                         trace("updateTagUnreadable")
@@ -2565,19 +2580,30 @@ class MainActivity : AppCompatActivity() {
     private fun installUpdate(url: String) {
         showStatus("Téléchargement de la mise à jour…", 0)
         thread {
+            // déclarés hors du try : le catch doit pouvoir supprimer le .part
+            val base = if (Build.VERSION.SDK_INT >= 24) cacheDir else (externalCacheDir ?: cacheDir)
+            val dir = java.io.File(base, "maj").apply { mkdirs() }
+            val f = java.io.File(dir, "Solea.apk")
+            // on télécharge à côté, puis on vérifie : un APK tronqué par une coupure réseau
+            // faisait répondre « Application non installée » sans la moindre raison
+            val part = java.io.File(dir, "Solea.apk.part")
             try {
-                val base = if (Build.VERSION.SDK_INT >= 24) cacheDir else (externalCacheDir ?: cacheDir)
-                val dir = java.io.File(base, "maj").apply { mkdirs() }
-                val f = java.io.File(dir, "Solea.apk")
-                // on télécharge à côté, puis on vérifie : un APK tronqué par une coupure réseau
-                // faisait répondre « Application non installée » sans la moindre raison
-                val part = java.io.File(dir, "Solea.apk.part")
                 part.delete()
                 Net.open(url).use { inp -> part.outputStream().use { out -> inp.copyTo(out) } }
-                if (packageManager.getPackageArchiveInfo(part.absolutePath, 0) == null) {
+                // getPackageArchiveInfo dit qu'un APK est lisible, pas lequel : on compare aussi
+                // son nom de paquet au nôtre, sinon n'importe quel APK servi à la place de
+                // Solea.apk partait à l'installation comme si c'était une mise à jour de Soléa.
+                val info = packageManager.getPackageArchiveInfo(part.absolutePath, 0)
+                if (info == null) {
                     part.delete()
                     trace("updateTruncated")
                     runOnUiThread { showStatus("Mise à jour incomplète : le téléchargement a été coupé. Réessaie.", 10_000) }
+                    return@thread
+                }
+                if (info.packageName != packageName) {
+                    part.delete()
+                    trace("updateWrongPackage ${info.packageName}")
+                    runOnUiThread { showStatus("Le fichier téléchargé n'est pas une mise à jour de Soléa : installation annulée.", 12_000) }
                     return@thread
                 }
                 f.delete()
@@ -2600,6 +2626,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: Exception) {
+                // sans ça, un Solea.apk.part à moitié écrit restait dans le cache après chaque
+                // coupure réseau, et personne ne venait jamais le ramasser
+                try { part.delete() } catch (e2: Exception) {}
                 runOnUiThread { showStatus("Échec du téléchargement de la mise à jour.") }
             }
         }
@@ -2658,8 +2687,10 @@ class MainActivity : AppCompatActivity() {
     private fun seek(ms: Long) {
         // un direct n'a pas de fenêtre de retour arrière fiable : on ne touche pas au flux
         if (current?.kind == LIVE) { showOsd(); return }
-        val d = player.duration
-        // durée inconnue (flux .ts, replay) : on se déplace quand même, sans borne haute
+        // même repli que updateOsd, endTick et skipIntro : sur un replay player.duration vaut 0
+        // et, sans borne haute, on se déplaçait au-delà de la fin du programme
+        val d = player.duration.takeIf { it > 0 } ?: current?.url?.let { getDur(it) } ?: 0L
+        // durée inconnue (flux .ts) : on se déplace quand même, sans borne haute
         if (d <= 0) player.seekTo((player.currentPosition + ms).coerceAtLeast(0))
         else player.seekTo((player.currentPosition + ms).coerceIn(0, d))
         showOsd()
@@ -3088,7 +3119,7 @@ class MainActivity : AppCompatActivity() {
                 Row(R.drawable.ic_globe, "Signature de l'application",
                     if (uaS) "Soléa" else "VLC (par défaut)", uaS) {
                     prefs.edit().putBoolean("uaSolea", !uaS).apply()
-                    uaSwapped = false
+                    uaSwappedFor = null
                     // sans cette ligne la bascule ne changeait rien du tout : le lecteur gardait
                     // la signature choisie au démarrage, et on restait en 403 sans comprendre
                     httpFactory.setUserAgent(streamUa())
