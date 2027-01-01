@@ -96,6 +96,19 @@ object Rubrics {{
         }}
     }}
 
+    /**
+     * Libelle de qualite ramene a sa forme canonique, pour ne dedoublonner que ce qui est
+     * vraiment la meme chose : 4K et UHD nomment le meme format, H265 est le nom technique de
+     * HEVC. 8K n'est pas de l'UHD, et surtout RAW et VIP ne sont pas des qualites : ce sont deux
+     * serveurs differents chez les fournisseurs, et quand l'un tombe l'autre est le plan B
+     * manuel. Les fondre par rang faisait disparaitre « TF1 8K », « M6 VIP » et « TF1 H265 ».
+     */
+    private fun qcanon(n: String): String = when (val q = qlabel(n)) {{
+        "4K" -> "UHD"
+        "H265" -> "HEVC"
+        else -> q
+    }}
+
     /** Mention de qualite d'un nom normalise (« M6 UHD » -> « UHD ») ; vide s'il n'y en a pas. */
     private fun qlabel(n: String): String {{
         val w = n.split(' ').toSet()
@@ -166,13 +179,14 @@ object Rubrics {{
                     base = SPACES.replace(QANY.replace(base, " "), " ").trim().ifBlank {{ best.item.name }}
                 val labBase = qlabel(norm(base))
                 val seen = HashSet<String>()
-                val rangs = HashSet<Int>()
+                val canons = HashSet<String>()
                 for (c in sorted) {{
                     val n = norm(c.item.name)
                     // deux flux de meme qualite : on n'en garde qu'un, meme quand ils s'annoncent
-                    // autrement (« M6 4K » et « M6 UHD » sont tous deux de l'UHD). C'est ce que le
-                    // commentaire promettait, alors que seul le libelle etait dedoublonne.
-                    if (!rangs.add(qrank(n))) continue
+                    // autrement (« M6 4K » et « M6 UHD » sont tous deux de l'UHD). Dedouble sur le
+                    // libelle canonique et non sur le rang : le rang mettait RAW avec VIP et 8K
+                    // avec 4K, ce qui supprimait des flux qui n'etaient pas des doublons.
+                    if (!canons.add(qcanon(n))) continue
                     val lab = qlabel(n)
                     val nm = if (lab.isEmpty() || lab == labBase) base else "$base $lab"
                     if (!seen.add(nm)) continue
@@ -184,9 +198,17 @@ object Rubrics {{
             // une affectation écrasait ici toutes les chaînes classées « Matchs & événements »
             // (CANAL+ LIVE, PPV, FFF TV…), qui disparaissaient alors de toute l'app.
             if (events.isNotEmpty()) {{
+                // distinctBy : les panels listent le meme flux sous plusieurs categories et add()
+                // est appele une fois par categorie, donc le meme match arrivait ici deux fois.
                 val ev = events.sortedBy {{ if (it.first == "live") 0 else if (it.first == "next") 1 else 2 }}
                     .map {{ it.second.copy(group = "FR · $EVENTS") }}
-                out.getOrPut(EVENTS) {{ ArrayList() }}.addAll(0, ev)
+                    .distinctBy {{ it.favKey }}
+                val liste = out.getOrPut(EVENTS) {{ ArrayList() }}
+                // et une chaine que classify avait deja rangee ici apparaissait une seconde fois
+                // quand les matchs la remettaient en tete : on ne garde que l'entree de tete.
+                val cles = ev.map {{ it.favKey }}.toHashSet()
+                liste.removeAll {{ it.favKey in cles }}
+                liste.addAll(0, ev)
             }}
             return out
         }}
