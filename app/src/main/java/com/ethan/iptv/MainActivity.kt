@@ -678,8 +678,11 @@ class MainActivity : AppCompatActivity() {
         // posés avant que l'hôte n'entre dans la clé valent « 0:123 » et non « 0:serveur:123 ».
         // Sans ce repli, chacun d'eux annonçait « chaîne introuvable » après la mise à jour.
         // Essayé seulement après l'échec de la clé exacte : deux playlists restent séparées.
+        // Le repli n'est accepté que s'il ne désigne QU'UNE chaîne : deux playlists peuvent porter
+        // le même identifiant, et lancer la mauvaise chaîne sous le bon nom ne se verrait pas.
         val c = channels().firstOrNull { it.favKey == favKey }
-            ?: channels().firstOrNull { it.id.isNotEmpty() && "${it.kind}:${it.id}" == favKey }
+            ?: channels().filter { it.id.isNotEmpty() && "${it.kind}:${it.id}" == favKey }
+                .singleOrNull()
             ?: return false
         // chaîne devenue verrouillée : on prévient sans lancer et sans nommer la chaîne
         if (!visible(c)) { toast("« $titre » commence sur une chaîne verrouillée"); return true }
@@ -1283,19 +1286,23 @@ class MainActivity : AppCompatActivity() {
                     // playlist changée entre-temps : ce guide-là n'est plus le bon
                     if (gen != liveGen) return@runOnUiThread
                     epg = map
-                    trace("epg channels=${map.size}/${keys.size} tronque=${guide.tronque}")
+                    trace("epg channels=${map.size}/${keys.size} tronque=${guide.tronque} coupe=${guide.coupeChaine}")
                     // un guide qui se charge sans correspondre à aucune chaîne ressemblait
                     // exactement à un guide absent : on le dit, sinon le lien semble ignoré
                     when {
                         map.isEmpty() -> showStatus(
                             "Guide TV chargé, mais aucune de tes chaînes n'y figure : ce lien XMLTV ne " +
                                 "correspond pas à cette playlist.", 12_000)
-                        // un plafond atteint ampute le guide : le taire laisserait croire que le
-                        // fournisseur ne publie rien pour les chaînes restées vides
+                        // le plafond global ampute vraiment le guide : le taire laisserait croire
+                        // que le fournisseur ne publie rien pour les chaînes restées vides
                         guide.tronque -> showStatus(
                             "Guide TV trop volumineux pour cet appareil : ${map.size} chaînes sur " +
-                                "${keys.size} ont un programme, et certaines s'arrêtent avant la fin " +
-                                "des 36 h. Le reste du guide a été écarté faute de mémoire.", 12_000)
+                                "${keys.size} ont un programme, le reste a été écarté faute de mémoire.", 12_000)
+                        // une chaîne très chargée coupée avant la fin n'est pas un manque de mémoire :
+                        // l'annoncer comme tel serait une fausse alerte sur un guide par ailleurs complet
+                        guide.coupeChaine -> showStatus(
+                            "Guide TV chargé. Les chaînes les plus chargées s'arrêtent avant la fin " +
+                                "des 36 h.", 8_000)
                     }
                     if (screen == "browse") listView.adapter?.notifyDataSetChanged()
                     if (screen == "home") refreshHome()

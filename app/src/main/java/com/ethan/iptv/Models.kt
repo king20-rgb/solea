@@ -346,15 +346,26 @@ object Epg {
 
     /**
      * Plafond global, mémoire oblige. Un Prog coûte environ 800 octets (deux longs, un titre, un
-     * résumé plafonné à 300 caractères, soit 600 octets en UTF-16) : 40 000 programmes plafonnent
-     * le guide autour de 32 Mo, soit un sixième d'un tas de 192 Mo, de quoi laisser vivre le
-     * lecteur vidéo. Sans ce plafond, le contre-lecteur a mesuré 96 Mo à 8 000 chaînes et un
-     * OutOfMemoryError à 20 000.
+     * résumé plafonné à 300 caractères, soit 600 octets en UTF-16), donc 20 000 programmes
+     * plafonnent le guide autour de 16 Mo.
+     *
+     * Le chiffre a été ramené de 40 000 à 20 000 : le raisonnement d'origine tablait sur un tas de
+     * 192 Mo, or il n'y a pas de largeHeap dans le manifeste. Le tas réel d'un Stick à 1 Go de RAM
+     * vaut 96 à 128 Mo, dont Coil réserve déjà 15 % pour les images, et il faut y loger jusqu'à
+     * 20 000 Item de liveAll en plus du lecteur vidéo. Une playlist française réaliste compte 200 à
+     * 600 chaînes et une quarantaine de programmes chacune sur la fenêtre de 39 h, soit 24 000 au
+     * plus : le plafond ne mord que sur les catalogues hors norme, ceux-là mêmes qui saturaient.
      */
-    const val MAX_PROGRAMMES = 40_000
+    const val MAX_PROGRAMMES = 20_000
 
-    /** Le guide lu, et le fait qu'un plafond l'ait amputé — sans quoi l'amputation serait muette. */
-    data class Guide(val map: Map<String, List<Prog>>, val tronque: Boolean)
+    /**
+     * Le guide lu, et les deux façons dont un plafond a pu l'amputer — distinguées parce qu'elles
+     * ne veulent pas dire la même chose à l'utilisateur. `tronque` signale le plafond global, donc
+     * un vrai manque de mémoire. `coupeChaine` signale qu'une chaîne très chargée s'arrête avant la
+     * fin : une chaîne musicale qui annonce un clip par entrée y suffit, sur un guide par ailleurs
+     * complet, et l'annoncer comme un problème de mémoire serait une fausse alerte.
+     */
+    data class Guide(val map: Map<String, List<Prog>>, val tronque: Boolean, val coupeChaine: Boolean)
 
     /**
      * Coupe à n caractères sans scinder une paire de substituts UTF-16 : `take(300)` pouvait
@@ -377,6 +388,7 @@ object Epg {
         val out = HashMap<String, MutableList<Prog>>()
         var total = 0
         var tronque = false
+        var coupeChaine = false
         val p = Xml.newPullParser()
         p.setInput(stream, null)
         var ch: String? = null
@@ -409,7 +421,7 @@ object Epg {
                         val c = ch
                         if (c != null && c in keys && stop > from && start < to) {
                             val list = out.getOrPut(c) { ArrayList() }
-                            if (list.size >= maxParChaine) tronque = true
+                            if (list.size >= maxParChaine) coupeChaine = true
                             else {
                                 list.add(Prog(start, stop, title, desc))
                                 total++
@@ -429,7 +441,7 @@ object Epg {
             ev = p.next()
         }
         out.values.forEach { list -> list.sortBy { it.start } }
-        return Guide(out, tronque)
+        return Guide(out, tronque, coupeChaine)
     }
 }
 
