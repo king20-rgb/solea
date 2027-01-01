@@ -48,5 +48,7 @@
 19 accueil_apres_film : ok
    ✓ grille des séries en 0.0 s  (list mode=2 cat=FR · Policier n=2 first=Port d'attache)
 20 series_grille : ok
+   ✓ saisons et épisodes de la série en 0.0 s  (seasons n=2)
+21 fiche_serie : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
