@@ -50,5 +50,6 @@
 20 series_grille : ok
    ✓ saisons et épisodes de la série en 0.0 s  (seasons n=2)
 21 fiche_serie : ok
+22 serie_saison2 : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
