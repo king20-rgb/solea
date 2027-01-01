@@ -38,5 +38,7 @@
 14 films_grille : ok
    ✓ fiche du film en 0.0 s  (screen=detail)
 15 fiche_film : ok
+   ✓ film prêt à la lecture en 0.2 s  (ready)
+16 lecture_film : ok
 
 PROBLÈMES : classement : doublons fusionnés, séparateurs retirés, seuls les matchs en cours gardés : rien après 5 s
