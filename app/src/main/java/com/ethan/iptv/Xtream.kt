@@ -111,8 +111,10 @@ class Xtream(rawUrl: String, private val user: String, private val pass: String,
             }
             else -> {
                 val id = m["series_id"] ?: return null
+                // `host` : une série n'a pas d'adresse à ce stade, et sans lui sa clé de favori
+                // serait la même chez deux fournisseurs qui numérotent tous deux à partir de 1
                 Item(SERIES, id, Names.channel(m["name"] ?: id).replace(ORIGIN, "").ifBlank { m["name"] ?: id }, m["cover"] ?: "", group(SERIES, m, "Séries"), "", "",
-                    rating(m), year(m), 0, adult)
+                    rating(m), year(m), 0, adult, host = hostOf(base))
             }
         }
     }

@@ -674,7 +674,13 @@ class MainActivity : AppCompatActivity() {
 
     /** Faux seulement quand on n'a rien pu dire du tout à l'utilisateur. */
     private fun fireReminder(favKey: String, titre: String): Boolean {
-        val c = channels().firstOrNull { it.favKey == favKey } ?: return false
+        // reminderKey est la seule donnée stockée en dur qui contienne un favKey : les rappels
+        // posés avant que l'hôte n'entre dans la clé valent « 0:123 » et non « 0:serveur:123 ».
+        // Sans ce repli, chacun d'eux annonçait « chaîne introuvable » après la mise à jour.
+        // Essayé seulement après l'échec de la clé exacte : deux playlists restent séparées.
+        val c = channels().firstOrNull { it.favKey == favKey }
+            ?: channels().firstOrNull { it.id.isNotEmpty() && "${it.kind}:${it.id}" == favKey }
+            ?: return false
         // chaîne devenue verrouillée : on prévient sans lancer et sans nommer la chaîne
         if (!visible(c)) { toast("« $titre » commence sur une chaîne verrouillée"); return true }
         trace("reminder ${c.name} $titre")
@@ -1799,6 +1805,16 @@ class MainActivity : AppCompatActivity() {
         return epgShort[c.id].orEmpty().ifEmpty { xmltv }
     }
 
+    /**
+     * Une requête de guide court est-elle réellement partie pour cette chaîne sans être revenue ?
+     * C'est la seule chose qui justifie « Chargement du programme… ». Le test précédent,
+     * `c.id !in epgShort`, affirmait un chargement en cours dès que rien n'avait été enregistré —
+     * or `fetchEpg` se retire sans rien enregistrer quand le XMLTV couvre déjà l'heure courante.
+     * Un simple trou dans le XMLTV sur le créneau affiché laissait alors le texte pour la soirée.
+     */
+    private fun epgPending(c: Item): Boolean =
+        xt != null && c.id in epgAskedAt && c.id !in epgShort
+
     /** Le guide gardé pour cette chaîne dit-il encore quelque chose de l'heure qui vient ? */
     private fun covers(list: List<Prog>): Boolean {
         val now = System.currentTimeMillis()
@@ -1906,7 +1922,7 @@ class MainActivity : AppCompatActivity() {
             time.text = "En direct  ·  ${c.group}"
             title.text = c.name
             bar.visibility = View.INVISIBLE
-            desc.text = if (xt != null && c.id !in epgShort) "Chargement du programme…" else "Pas de programme disponible pour cette chaîne."
+            desc.text = if (epgPending(c)) "Chargement du programme…" else "Pas de programme disponible pour cette chaîne."
             next.text = ""
         }
     }
@@ -3312,7 +3328,7 @@ class MainActivity : AppCompatActivity() {
             val end = epgStart + epgSpan
             val now = System.currentTimeMillis()
             val progs = epgOf(c).filter { it.stop > epgStart && it.start < end }
-                .ifEmpty { listOf(Prog(epgStart, end, if (xt != null && c.id !in epgShort) "Chargement du programme…" else c.name, "")) }
+                .ifEmpty { listOf(Prog(epgStart, end, if (epgPending(c)) "Chargement du programme…" else c.name, "")) }
             for (p in progs) {
                 val l = ((maxOf(p.start, epgStart) - epgStart) * w / epgSpan).toInt()
                 val r = ((minOf(p.stop, end) - epgStart) * w / epgSpan).toInt()

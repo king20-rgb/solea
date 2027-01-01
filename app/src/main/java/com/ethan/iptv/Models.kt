@@ -11,6 +11,9 @@ import java.io.InputStream
 /** Hôte d'une adresse de flux (« http://serveur.com:8080/live/… » → « serveur.com »). */
 private val HOST = Regex("^[a-zA-Z]+://([^/:]+)")
 
+/** L'hôte d'une adresse, ou "" si elle n'en contient pas. HOST reste privé : voici la porte. */
+fun hostOf(url: String): String = HOST.find(url)?.groupValues?.get(1).orEmpty()
+
 const val LIVE = 0
 const val MOVIE = 1
 const val SERIES = 2
@@ -31,7 +34,14 @@ data class Item(
     /** Replay disponible sur la chaîne (nombre de jours), 0 si aucun. */
     val archive: Int = 0,
     /** Identifiant à utiliser pour le guide des programmes (une autre version de la même chaîne peut l'avoir). */
-    val epgSid: String = ""
+    val epgSid: String = "",
+    /**
+     * Hôte du fournisseur, pour les contenus dont l'adresse ne le contient pas.
+     * Les séries Xtream naissent avec `url = ""` (leurs épisodes n'arrivent qu'après) : sans ce
+     * champ, leur favKey retombait sur « 2:123 » et le series_id 42 de deux fournisseurs donnait
+     * la même clé, donc les mêmes favoris.
+     */
+    val host: String = ""
 ) {
     /** Clé utilisée pour relier une chaîne au guide TV (XMLTV). */
     val key: String get() = tvgId.ifEmpty { name }.lowercase()
@@ -44,20 +54,23 @@ data class Item(
      */
     val favKey: String get() {
         if (id.isEmpty()) return "$kind:$url"
-        val hote = HOST.find(url)?.groupValues?.get(1) ?: ""
+        // l'adresse d'abord, le champ `host` en repli : une série n'a pas encore d'adresse
+        val hote = hostOf(url).ifEmpty { host }
         return if (hote.isEmpty()) "$kind:$id" else "$kind:$hote:$id"
     }
 
     fun toJson(): JSONObject = JSONObject()
         .put("kind", kind).put("id", id).put("name", name).put("logo", logo)
         .put("group", group).put("url", url).put("tvg", tvgId).put("rating", rating)
-        .put("year", year).put("num", num).put("adult", adult).put("archive", archive).put("epgSid", epgSid)
+        .put("year", year).put("num", num).put("adult", adult).put("archive", archive)
+        .put("epgSid", epgSid).put("host", host)
 
     companion object {
         fun from(o: JSONObject) = Item(
             o.optInt("kind"), o.optString("id"), o.optString("name"), o.optString("logo"),
             o.optString("group"), o.optString("url"), o.optString("tvg"), o.optString("rating"),
-            o.optString("year"), o.optInt("num"), o.optBoolean("adult"), o.optInt("archive"), o.optString("epgSid")
+            o.optString("year"), o.optInt("num"), o.optBoolean("adult"), o.optInt("archive"),
+            o.optString("epgSid"), o.optString("host")
         )
     }
 }
